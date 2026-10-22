@@ -42,5 +42,12 @@ module.exports = {
       files: ['scripts/**/*.js'],
       env: { node: true },
     },
+    {
+      // Test files: describe/it/expect come from the runner, not from a global
+      // the app defines. Without this, `no-undef` from eslint:recommended fires
+      // on the very first test the app writes.
+      files: ['**/*.test.js', '**/*.test.jsx'],
+      env: { jest: true, node: true },
+    },
   ],
 };

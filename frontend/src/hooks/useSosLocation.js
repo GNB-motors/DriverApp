@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import * as Location from 'expo-location';
 import logger from '../utils/logger';
 
@@ -12,13 +12,18 @@ const hhmm = (ts) => {
 };
 
 /**
- * useSosLocation — the phone's position for the SOS screens. Display only:
- * nothing is uploaded or sent from here; the driver shares it themselves.
+ * useSosLocation — the phone's position for the SOS screens.
+ *
+ * The label and the share text are for the driver's eyes. `coords` is the same
+ * fix as raw numbers, for the incident report: the SOS screen files it so the
+ * owner has the position, which is why this hook no longer only feeds the
+ * share sheet.
  *
  * Shows a recent cached fix at once (no wait in an emergency), then refines it
  * with a fresh high-accuracy fix. Until the fresh fix lands the position is
  * marked approximate, with its age and accuracy, both on screen and in the
- * shared message.
+ * shared message — and the report carries `fresh: false`, so a stale fix is
+ * filed as a stale fix rather than as where the truck is now.
  */
 export default function useSosLocation() {
   const [fix, setFix] = useState(null); // { coords, timestamp, fresh }
@@ -49,7 +54,9 @@ export default function useSosLocation() {
   }, []);
 
   const coords = fix?.coords || null;
-  const accuracy = Number.isFinite(coords?.accuracy) ? `±${Math.round(coords.accuracy)} m` : null;
+  const accuracyMeters = Number.isFinite(coords?.accuracy) ? coords.accuracy : null;
+  const capturedAt = fix?.timestamp || null;
+  const accuracy = accuracyMeters != null ? `±${Math.round(accuracyMeters)} m` : null;
   const asOf = fix ? hhmm(fix.timestamp || Date.now()) : null;
   const approximate = !!fix && !fix.fresh;
 
@@ -68,5 +75,26 @@ export default function useSosLocation() {
       : `My location: ${mapsUrl}`
     : 'I could not get my location yet.';
 
-  return { coords, label, mapsUrl, shareText, approximate, error };
+  // Raw numbers for the incident report, null rather than a guess when there is
+  // no fix: the backend records a missing fix as UNKNOWN and the dispatcher
+  // phones. A zeroed coordinate is not an honest stand-in for "I don't know".
+  //
+  // Memoised on `fix`, so the identity changes exactly when the fix does. That
+  // is what lets the SOS screen use it as an effect dependency: a fresh object
+  // every render would look like a new position and re-fire the report.
+  const fixForReport = useMemo(
+    () => (coords
+      ? {
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracy: accuracyMeters,
+          timestamp: capturedAt,
+          fresh: !!fix?.fresh,
+        }
+      : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fix],
+  );
+
+  return { coords, fixForReport, label, mapsUrl, shareText, approximate, error };
 }

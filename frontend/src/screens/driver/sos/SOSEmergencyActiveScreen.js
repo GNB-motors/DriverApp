@@ -1,19 +1,23 @@
-import React, { useRef, useEffect } from 'react';
-import { View, Pressable, Animated, Easing, StyleSheet, Linking, Share } from 'react-native';
+import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { View, Pressable, Animated, Easing, StyleSheet, Linking, Share, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText, colors, spacing, radius } from '../../../components/ui';
 import useSosLocation from '../../../hooks/useSosLocation';
+import { reportIncident } from '../../../services/incidentService';
+import logger from '../../../utils/logger';
+import { newClientIncidentId, reportStatus } from './sosReport';
 
 const WHITE = '#FFFFFF';
 const FAINT = 'rgba(255,255,255,0.12)';
 const LINE = 'rgba(255,255,255,0.22)';
 const MUTED = 'rgba(255,255,255,0.78)';
 
-// India's public helplines. Nothing here is sent to the owner automatically
-// yet (no incident backend), so the screen must say so and give the driver
-// working ways to get help: call a helpline, or send their location themselves.
+// India's public helplines. These are what actually gets a driver helped in the
+// minutes that matter; the incident filed with the owner runs alongside them,
+// not instead of them. So these stay at the top and the report runs in the
+// background.
 const HELPLINES = {
   accident: [{ label: 'Call 112 · Emergency', number: '112' }, { label: 'Call 1033 · Highway helpline', number: '1033' }],
   breakdown: [{ label: 'Call 1033 · Highway helpline', number: '1033' }, { label: 'Call 112 · Emergency', number: '112' }],
@@ -21,9 +25,25 @@ const HELPLINES = {
   medical: [{ label: 'Call 108 · Ambulance', number: '108' }, { label: 'Call 112 · Emergency', number: '112' }],
 };
 
+// The SOS option keys the incident types, one for one.
+const INCIDENT_TYPE = {
+  accident: 'ACCIDENT',
+  breakdown: 'BREAKDOWN',
+  theft: 'THEFT',
+  medical: 'MEDICAL',
+};
+
 /**
- * 25 · SOS — get help now. Honest about what is and is not sent: the owner is
- * NOT alerted automatically until the incident backend exists (plan item 6).
+ * 25 · SOS — get help now, and tell the owner what happened.
+ *
+ * The screen files an incident for the driver the moment it opens, and then says
+ * plainly what came back — including the case where the report landed but the
+ * owner could not match it to a truck. It used to say "not sent to your owner
+ * automatically", which was honest while no backend existed; now it sends, so
+ * the honesty has moved to the result line.
+ *
+ * The report is fired once per mount and reuses one `clientIncidentId`, so
+ * "Try again" after a dropped signal produces one incident, not five.
  */
 export default function SOSEmergencyActiveScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
@@ -35,8 +55,53 @@ export default function SOSEmergencyActiveScreen({ navigation, route }) {
     : HELPLINES.accident;
   const rawTitle = route.params?.title;
   const title = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim().slice(0, 40) : 'Emergency';
-  const { label: locationLabel, shareText } = useSosLocation();
+  const { label: locationLabel, shareText, fixForReport } = useSosLocation();
   const ping = useRef(new Animated.Value(0)).current;
+
+  const [report, setReport] = useState({ state: 'sending', incident: null, error: null, hadFix: false });
+  const clientIncidentId = useRef(newClientIncidentId()).current;
+  const incidentType = INCIDENT_TYPE[key] || INCIDENT_TYPE.accident;
+
+  const send = useCallback(async () => {
+    // Whether this attempt carries a position is decided HERE and remembered,
+    // so the screen describes the report that was actually filed rather than
+    // the fix the phone happened to have a moment later.
+    const hadFix = !!fixForReport;
+    setReport({ state: 'sending', incident: null, error: null, hadFix });
+    try {
+      const incident = await reportIncident({
+        type: incidentType,
+        coords: fixForReport,
+        clientIncidentId,
+        platform: Platform.OS,
+      });
+      setReport({ state: 'sent', incident, error: null, hadFix });
+    } catch (err) {
+      logger.warn('SOS report failed:', err.message || err);
+      setReport({ state: 'failed', incident: null, error: err, hadFix });
+    }
+  }, [incidentType, fixForReport, clientIncidentId]);
+
+  // A send that FAILED created nothing, so a fix arriving afterwards is worth
+  // one more try under the same client key — that is still exactly one incident.
+  // A send that SUCCEEDED is left alone: re-sending would return the incident
+  // already on file, not enrich it.
+  const retriedWithFix = useRef(false);
+  useEffect(() => {
+    if (report.state !== 'failed' || retriedWithFix.current || !fixForReport) return;
+    retriedWithFix.current = true;
+    send();
+  }, [report.state, fixForReport, send]);
+
+  useEffect(() => {
+    send();
+    // Mount only. The retry paths below are explicit taps, not a timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const status = reportStatus(report.state, report.incident, report.error, {
+    hasFix: report.hadFix,
+  });
 
   const call = (number) => Linking.openURL(`tel:${number}`).catch(() => {});
   const shareLocation = () => {
@@ -59,9 +124,15 @@ export default function SOSEmergencyActiveScreen({ navigation, route }) {
       <StatusBar style="light" />
 
       <View style={styles.topRow}>
-        <View>
+        <View style={styles.reportCard}>
           <AppText variant="label" color={MUTED}>SOS</AppText>
-          <AppText variant="small" color={WHITE}>Not sent to your owner automatically</AppText>
+          <AppText variant="small" weight="bold" color={WHITE}>{status.headline}</AppText>
+          <AppText variant="small" color={MUTED}>{status.detail}</AppText>
+          {report.state === 'failed' ? (
+            <Pressable style={styles.retryBtn} onPress={send}>
+              <AppText variant="small" weight="bold" color={WHITE}>Try again</AppText>
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
@@ -72,7 +143,7 @@ export default function SOSEmergencyActiveScreen({ navigation, route }) {
         </View>
         <AppText variant="h1" weight="extrabold" color={WHITE} center style={styles.headline}>{title}</AppText>
         <AppText variant="body" color={MUTED} center style={styles.body}>
-          Call for help, then share your location with your owner yourself. Keep your phone reachable.
+          Call for help now. Your owner has this report and can see where your phone says you are.
         </AppText>
       </View>
 
@@ -103,6 +174,8 @@ export default function SOSEmergencyActiveScreen({ navigation, route }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.error, paddingHorizontal: spacing.lg },
   topRow: { flexDirection: 'row', alignItems: 'center' },
+  reportCard: { flex: 1, backgroundColor: FAINT, borderRadius: radius.lg, borderWidth: 1, borderColor: LINE, padding: 12, gap: 3 },
+  retryBtn: { alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.full, borderWidth: 1, borderColor: LINE },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
   iconWrap: { width: 96, height: 96, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.sm },
   ring: { position: 'absolute', width: 96, height: 96, borderRadius: 48, backgroundColor: 'rgba(255,255,255,0.4)' },

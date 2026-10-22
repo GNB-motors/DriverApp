@@ -7,9 +7,8 @@ import { AppText, colors, spacing, radius } from '../../../components/ui';
 import useSosLocation from '../../../hooks/useSosLocation';
 
 /**
- * 24 · SOS options — pick the kind of trouble. The next screen calls a
- * helpline and lets the driver share their location; nothing is sent
- * automatically yet.
+ * 24 · SOS options — pick the kind of trouble. The next screen calls a helpline
+ * AND files the report with your owner, so both happen at once.
  * Rendered inside a transparentModal route, so the scrim + sheet are inline.
  */
 const TONES = {
@@ -20,10 +19,10 @@ const TONES = {
 };
 
 const OPTIONS = [
-  { key: 'accident', title: 'Accident', desc: 'Call 112 or the highway helpline', icon: 'car-sport', tone: 'error' },
-  { key: 'breakdown', title: 'Breakdown', desc: 'Truck cannot move · call 1033', icon: 'construct', tone: 'warning' },
-  { key: 'theft', title: 'Theft or threat', desc: 'Call 112 · police', icon: 'shield-half', tone: 'purple' },
-  { key: 'medical', title: 'Medical help', desc: 'Call 108 · ambulance', icon: 'medkit', tone: 'info' },
+  { key: 'accident', title: 'Accident', desc: 'Your owner is told · call 112', icon: 'car-sport', tone: 'error' },
+  { key: 'breakdown', title: 'Breakdown', desc: 'Your owner is told · call 1033', icon: 'construct', tone: 'warning' },
+  { key: 'theft', title: 'Theft or threat', desc: 'Your owner is told · call 112', icon: 'shield-half', tone: 'purple' },
+  { key: 'medical', title: 'Medical help', desc: 'Your owner is told · call 108', icon: 'medkit', tone: 'info' },
 ];
 
 export default function SOSOptionsScreen({ navigation }) {
@@ -45,7 +44,7 @@ export default function SOSOptionsScreen({ navigation }) {
           </View>
           <View style={{ flex: 1 }}>
             <AppText variant="h3" weight="extrabold">Emergency SOS</AppText>
-            <AppText variant="small" muted>Call for help, then share your location</AppText>
+            <AppText variant="small" muted>Your owner is told, and you call for help</AppText>
           </View>
         </View>
 
