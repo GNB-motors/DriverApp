@@ -8,7 +8,11 @@ import useSosLocation from '../../../hooks/useSosLocation';
 
 /**
  * 24 · SOS options — pick the kind of trouble. The next screen calls a helpline
- * AND files the report with your owner, so both happen at once.
+ * AND files the report, so both happen at once.
+ *
+ * "Recorded for your owner", not "your owner is told": there is no owner push and
+ * no dispatch screen yet, so nobody is notified by the filing. The driver gets
+ * a record; the helpline is what actually gets them helped.
  * Rendered inside a transparentModal route, so the scrim + sheet are inline.
  */
 const TONES = {
@@ -19,10 +23,10 @@ const TONES = {
 };
 
 const OPTIONS = [
-  { key: 'accident', title: 'Accident', desc: 'Your owner is told · call 112', icon: 'car-sport', tone: 'error' },
-  { key: 'breakdown', title: 'Breakdown', desc: 'Your owner is told · call 1033', icon: 'construct', tone: 'warning' },
-  { key: 'theft', title: 'Theft or threat', desc: 'Your owner is told · call 112', icon: 'shield-half', tone: 'purple' },
-  { key: 'medical', title: 'Medical help', desc: 'Your owner is told · call 108', icon: 'medkit', tone: 'info' },
+  { key: 'accident', title: 'Accident', desc: 'Recorded for your owner · call 112', icon: 'car-sport', tone: 'error' },
+  { key: 'breakdown', title: 'Breakdown', desc: 'Recorded for your owner · call 1033', icon: 'construct', tone: 'warning' },
+  { key: 'theft', title: 'Theft or threat', desc: 'Recorded for your owner · call 112', icon: 'shield-half', tone: 'purple' },
+  { key: 'medical', title: 'Medical help', desc: 'Recorded for your owner · call 108', icon: 'medkit', tone: 'info' },
 ];
 
 export default function SOSOptionsScreen({ navigation }) {
@@ -44,7 +48,7 @@ export default function SOSOptionsScreen({ navigation }) {
           </View>
           <View style={{ flex: 1 }}>
             <AppText variant="h3" weight="extrabold">Emergency SOS</AppText>
-            <AppText variant="small" muted>Your owner is told, and you call for help</AppText>
+            <AppText variant="small" muted>Recorded for your owner, and you call for help</AppText>
           </View>
         </View>
 

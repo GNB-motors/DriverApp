@@ -7,7 +7,7 @@ import { AppText, colors, spacing, radius } from '../../../components/ui';
 import useSosLocation from '../../../hooks/useSosLocation';
 import { reportIncident } from '../../../services/incidentService';
 import logger from '../../../utils/logger';
-import { newClientIncidentId, reportStatus } from './sosReport';
+import { newClientIncidentId, reportStatus, shouldSendWithFix } from './sosReport';
 
 const WHITE = '#FFFFFF';
 const FAINT = 'rgba(255,255,255,0.12)';
@@ -34,16 +34,21 @@ const INCIDENT_TYPE = {
 };
 
 /**
- * 25 · SOS — get help now, and tell the owner what happened.
+ * 25 · SOS — get help now, and record what happened.
  *
  * The screen files an incident for the driver the moment it opens, and then says
  * plainly what came back — including the case where the report landed but the
  * owner could not match it to a truck. It used to say "not sent to your owner
- * automatically", which was honest while no backend existed; now it sends, so
- * the honesty has moved to the result line.
+ * automatically", which was honest while no backend existed; now it files, so
+ * the honesty has moved to the result line. It says "recorded", not "sent":
+ * there is no owner push yet, and a driver told "sent" waits for a call nobody
+ * was told to make.
  *
  * The report is fired once per mount and reuses one `clientIncidentId`, so
- * "Try again" after a dropped signal produces one incident, not five.
+ * "Try again" after a dropped signal produces one incident, not five. When the
+ * phone's first send carried no GPS fix and one arrives seconds later, the same
+ * key is sent once more so the backend can fill the blank in — still one
+ * incident.
  */
 export default function SOSEmergencyActiveScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
@@ -84,14 +89,47 @@ export default function SOSEmergencyActiveScreen({ navigation, route }) {
 
   // A send that FAILED created nothing, so a fix arriving afterwards is worth
   // one more try under the same client key — that is still exactly one incident.
-  // A send that SUCCEEDED is left alone: re-sending would return the incident
-  // already on file, not enrich it.
   const retriedWithFix = useRef(false);
   useEffect(() => {
     if (report.state !== 'failed' || retriedWithFix.current || !fixForReport) return;
     retriedWithFix.current = true;
     send();
   }, [report.state, fixForReport, send]);
+
+  // The common case is the opposite one: the send on mount SUCCEEDED, and it
+  // succeeded with no fix because GPS takes seconds. The report is already on
+  // file, so nothing above re-sends it — and without this the dispatcher reads
+  // "no location, call the driver" for a truck the phone pinned two seconds
+  // later. Sending the SAME clientIncidentId again lets the backend fill the
+  // blank in; it returns the same incident, so it is still exactly one row.
+  //
+  // A failure here changes NOTHING on screen. This is an enrichment of a report
+  // that already landed, not the report itself, and it must never be able to
+  // turn a filed emergency into "Not sent".
+  const refilledWithFix = useRef(false);
+  useEffect(() => {
+    if (refilledWithFix.current) return;
+    const wanted = shouldSendWithFix({
+      state: report.state,
+      hadFix: report.hadFix,
+      hasFix: !!fixForReport,
+    });
+    if (!wanted) return;
+    refilledWithFix.current = true;
+    (async () => {
+      try {
+        const incident = await reportIncident({
+          type: incidentType,
+          coords: fixForReport,
+          clientIncidentId,
+          platform: Platform.OS,
+        });
+        setReport({ state: 'sent', incident, error: null, hadFix: true });
+      } catch (err) {
+        logger.warn('SOS location follow-up failed:', err.message || err);
+      }
+    })();
+  }, [report.state, report.hadFix, fixForReport, incidentType, clientIncidentId]);
 
   useEffect(() => {
     send();

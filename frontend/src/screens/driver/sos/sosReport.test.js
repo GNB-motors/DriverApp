@@ -1,6 +1,7 @@
 import {
   newClientIncidentId,
   reportStatus,
+  shouldSendWithFix,
   STATUS_LABEL,
 } from './sosReport';
 
@@ -20,7 +21,7 @@ describe('sosReport', () => {
 
   it('says nothing is claimed while the send is in flight', () => {
     const s = reportStatus('sending', null, null);
-    expect(s.headline).toMatch(/Telling your owner/);
+    expect(s.headline).toMatch(/Recording your report/);
     expect(s.tone).toBe('muted');
   });
 
@@ -74,5 +75,65 @@ describe('sosReport', () => {
     const s = reportStatus('sent', { status: 'OPEN', pairing: { resolved: true } }, null);
     expect(s.headline).toBe('Reported');
     expect(s.detail).toContain(STATUS_LABEL.OPEN);
+  });
+
+  // Nobody is notified by /api/incidents yet: there is no owner push and no web
+  // dispatch page. A driver told "sent to your owner" waits for a call that
+  // nobody has been told to make, so every filed line must say "recorded".
+  it('never claims the report was sent to the owner', () => {
+    const filed = [
+      reportStatus('sent', {
+        incidentNumber: 'INC-42',
+        status: 'OPEN',
+        pairing: { resolved: true },
+        truck: { registrationNumber: 'WB11T1162' },
+      }, null),
+      reportStatus('sent', {
+        incidentNumber: 'INC-42',
+        status: 'OPEN',
+        pairing: { resolved: true },
+        truck: { registrationNumber: 'WB11T1162' },
+      }, null, { hasFix: false }),
+      reportStatus('sent', {
+        incidentNumber: 'INC-42',
+        status: 'OPEN',
+        pairing: { resolved: false, reason: 'NO_ASSIGNMENT_AT_REPORT_TIME' },
+        truck: null,
+      }, null),
+    ];
+    for (const s of filed) {
+      expect(s.detail).toMatch(/Recorded for your owner/);
+      expect(s.detail).not.toMatch(/Sent to your owner/);
+    }
+  });
+
+  /**
+   * The SOS screen sends on mount and GPS takes seconds, so the report almost
+   * always lands with no fix. This is the app's half of the fix: send the SAME
+   * clientIncidentId once more when a fix arrives, and the backend fills the
+   * blank in — still exactly one incident.
+   */
+  describe('sending the same report again once a fix exists', () => {
+    it('sends once more when the report that was filed had no fix', () => {
+      expect(shouldSendWithFix({ state: 'sent', hadFix: false, hasFix: true })).toBe(true);
+    });
+
+    it('leaves a report that already has a fix alone', () => {
+      expect(shouldSendWithFix({ state: 'sent', hadFix: true, hasFix: true })).toBe(false);
+    });
+
+    it('does nothing while the first send is still in flight', () => {
+      expect(shouldSendWithFix({ state: 'sending', hadFix: false, hasFix: true })).toBe(false);
+    });
+
+    it('does nothing when the phone still has no fix', () => {
+      expect(shouldSendWithFix({ state: 'sent', hadFix: false, hasFix: false })).toBe(false);
+    });
+
+    it('does not confuse a failed send with a filed report', () => {
+      // A failed send filed nothing, so there is no blank to fill: that path is
+      // the driver's "Try again" tap, which re-files with the fix in hand.
+      expect(shouldSendWithFix({ state: 'failed', hadFix: false, hasFix: true })).toBe(false);
+    });
   });
 });

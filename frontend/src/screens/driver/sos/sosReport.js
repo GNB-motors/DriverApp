@@ -4,9 +4,14 @@
  * Pure on purpose: this is the part a driver reads while their truck is on the
  * shoulder, and it is the part that has to be honest about what actually
  * happened. Before the incident backend existed the screen said "not sent to
- * your owner automatically", which was true. Now it sends — so it must be true
+ * your owner automatically", which was true. Now it FILES — so it must be true
  * about the other half too: whether the owner knows WHICH truck it is, or will
  * have to ring and ask.
+ *
+ * The wording is "recorded for your owner", not "sent to your owner", and that
+ * is not a stylistic choice. There is no owner push and no web dispatch page yet,
+ * so a driver who is told "sent" waits for a call that nobody has been told to
+ * make. The report is on file; that is exactly what the screen says.
  *
  * Nothing here is phrased to reassure. A report that reached the server but
  * could not be tied to a truck says exactly that.
@@ -40,6 +45,34 @@ function plateOf(incident) {
 }
 
 /**
+ * Should the screen send the same report once more, now that it has a position?
+ *
+ * The screen sends on mount and GPS takes seconds, so the common case is a
+ * report filed with NO fix — and a dispatcher reading "no location, call the
+ * driver" for a truck the phone could pin two seconds later. This is the app
+ * half of the answer: when a fix arrives for a report that was filed without
+ * one, send the SAME `clientIncidentId` again. The backend fills the blank in
+ * and returns the same incident, so this is still exactly one incident and one
+ * crew on the road.
+ *
+ * Pure, so it can be tested without a renderer. "Only once" is NOT here: that is
+ * a fact about the screen's lifetime, so the component holds it in a ref.
+ *
+ * @param {'sending'|'sent'|'failed'} state the state of the report on screen
+ * @param {boolean} hadFix whether the report that was filed carried a position
+ * @param {boolean} hasFix whether the phone has a position now
+ * @returns {boolean}
+ */
+export function shouldSendWithFix({ state, hadFix, hasFix }) {
+  // Nothing to add, or the send is still in flight — sending again now would
+  // race the one already on its way.
+  if (!hasFix || state === 'sending') return false;
+  // A report that already has a fix is never re-sent: the backend will not
+  // overwrite it, and the driver would only be told about a pin that never moved.
+  return state === 'sent' && !hadFix;
+}
+
+/**
  * Turn the request state into the three lines the screen shows.
  *
  * @param {'sending'|'sent'|'failed'} state
@@ -52,7 +85,7 @@ export function reportStatus(state, incident, error, { hasFix = true } = {}) {
   if (state === 'sending') {
     return {
       tone: 'muted',
-      headline: 'Telling your owner…',
+      headline: 'Recording your report…',
       detail: 'Sending what kind of trouble and where your phone says you are.',
       reason: '',
     };
@@ -63,7 +96,7 @@ export function reportStatus(state, incident, error, { hasFix = true } = {}) {
       tone: 'bad',
       headline: 'Not sent',
       detail:
-        'Nothing was filed — we could not reach your owner. Call for help and share your location yourself.',
+        'Nothing was filed — the report did not reach us. Call for help and share your location yourself.',
       reason: error?.userMessage || error?.message || '',
     };
   }
@@ -79,7 +112,7 @@ export function reportStatus(state, incident, error, { hasFix = true } = {}) {
     return {
       tone: 'muted',
       headline: reference,
-      detail: `Sent to your owner · no GPS fix on your phone, so they have no location — expect them to call. It is ${statusLabel}.`,
+      detail: `Recorded for your owner · no GPS fix on your phone, so they have no location — expect them to call. It is ${statusLabel}.`,
       reason: 'NO_GPS_FIX',
     };
   }
@@ -91,7 +124,7 @@ export function reportStatus(state, incident, error, { hasFix = true } = {}) {
       // The half of the truth that used to be missing: the report landed, but
       // the owner cannot tell which truck it is from the trip record and will
       // have to ask. Saying so beats a driver assuming a crew is on the way.
-      detail: `Sent to your owner, but they could not match it to a truck — they will call you. It is ${statusLabel}.`,
+      detail: `Recorded for your owner, but they could not match it to a truck — they will call you. It is ${statusLabel}.`,
       reason: incident?.pairing?.reason || '',
     };
   }
@@ -100,7 +133,7 @@ export function reportStatus(state, incident, error, { hasFix = true } = {}) {
   return {
     tone: 'ok',
     headline: reference,
-    detail: `Sent to your owner${plate ? ` · truck ${plate}` : ''} · ${statusLabel}.`,
+    detail: `Recorded for your owner${plate ? ` · truck ${plate}` : ''} · ${statusLabel}.`,
     reason: '',
   };
 }
