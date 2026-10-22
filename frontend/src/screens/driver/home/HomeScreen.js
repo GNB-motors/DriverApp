@@ -20,6 +20,7 @@ import documentService from '../../../services/documentService';
 import useLocationTracker from '../../../hooks/useLocationTracker';
 import { startDuty, endDuty, fetchDutyStatus } from '../../../services/driverDutyService';
 import DutyStatusStrip from '../../../components/DutyStatusStrip';
+import { useDrawer } from '../../../context/DrawerContext';
 
 /** ERP trip state → StatusBadge vocabulary. */
 const TRIP_BADGE = {
@@ -44,6 +45,9 @@ const QUICK_ACTIONS = [
 
 export default function HomeScreen({ navigation }) {
   const insets = useSafeAreaInsets();
+  // D2: the menu (whose entries the server gates) had no trigger on this screen,
+  // so it was unreachable. Same hamburger OwnerShell/ManagerShell use.
+  const { openDrawer } = useDrawer();
   // A6: was a local useState(true) demo toggle that flipped a Switch and told the
   // driver they were on duty without telling the server. It now calls the backend:
   // pairing is the server's decision (it picks the truck of this driver's own org
@@ -241,6 +245,9 @@ export default function HomeScreen({ navigation }) {
 
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
+        <Pressable style={styles.menuBtn} hitSlop={10} onPress={openDrawer} accessibilityLabel="Open menu">
+          <Ionicons name="menu" size={22} color={colors.text} />
+        </Pressable>
         <View style={{ flex: 1 }}>
           <AppText variant="small" weight="medium" muted>Namaste</AppText>
           <AppText variant="h3" weight="extrabold" numberOfLines={1}>{driver.name}</AppText>

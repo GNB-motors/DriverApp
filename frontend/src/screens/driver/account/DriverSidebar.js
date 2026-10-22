@@ -9,31 +9,20 @@ import { useNavigation } from "@react-navigation/native";
 import { AppText, colors, spacing, radius } from "../../../components/ui";
 import { useAuth } from "../../../context/AuthContext";
 import { useDrawer, DRAWER_WIDTH_EXPORT } from "../../../context/DrawerContext";
+import { useAppView } from "../../../context/AppViewContext";
+import AppViewStatusLine from "../../../components/appView/AppViewStatusLine";
+import { DRIVER_SIDEBAR_ITEMS } from "./driverNav";
 
 /**
  * Primary navigation links inside the Driver sidebar.
- * Organised in two groups so the list stays scannable.
+ *
+ * D2: the list itself is data (driverNav.js) and each entry names the API
+ * operations its screen performs. Whether an entry opens is NOT decided here —
+ * it is what the server answered for this user in this org
+ * (useAppView → appViewService). An entry that was refused, or that could not
+ * be checked, stays visible and inert and says which guard said no, because a
+ * menu that quietly loses a screen is indistinguishable from a bug.
  */
-const DRIVER_SIDEBAR_ITEMS = [
-  {
-    group: "My Work",
-    items: [
-      { key: "Wallet",        label: "Khata & bills",   icon: "wallet-outline" },
-      { key: "Advances",      label: "My advances",     icon: "cash-outline" },
-      { key: "FuelLog",       label: "Fuel log",        icon: "water-outline" },
-      { key: "Repairs",       label: "Repairs",         icon: "build-outline" },
-      { key: "MyDocuments",   label: "My documents",    icon: "document-text-outline" },
-    ],
-  },
-  {
-    group: "Settings",
-    items: [
-      { key: "LanguageScreen", label: "Language",       icon: "language-outline" },
-      { key: "SOSOptions",     label: "Emergency SOS",  icon: "alert-circle-outline", danger: true },
-      { key: "Profile",        label: "Profile",        icon: "person-outline" },
-    ],
-  },
-];
 
 /**
  * DriverSidebar — animated side-drawer for Driver role.
@@ -48,6 +37,17 @@ export default function DriverSidebar() {
   const insets = useSafeAreaInsets();
   const { user, organization, logout } = useAuth();
   const { isOpen, translateX, scrimOpacity, closeDrawer } = useDrawer();
+  const { sections } = useAppView();
+  const navSections = sections(DRIVER_SIDEBAR_ITEMS);
+  const counts = navSections.reduce(
+    (acc, s) => ({
+      total: acc.total + s.counts.total,
+      allowed: acc.allowed + s.counts.allowed,
+      denied: acc.denied + s.counts.denied,
+      unknown: acc.unknown + s.counts.unknown,
+    }),
+    { total: 0, allowed: 0, denied: 0, unknown: 0 },
+  );
 
   if (!isOpen) return null;
 
@@ -121,36 +121,48 @@ export default function DriverSidebar() {
           showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
         >
-          {DRIVER_SIDEBAR_ITEMS.map((section) => (
+          {navSections.map((section) => (
             <View key={section.group} style={styles.section}>
               <AppText variant="label" muted style={styles.sectionLabel}>
                 {section.group}
               </AppText>
-              {section.items.map((item) => (
+              {section.items.map((item) => {
+                const open = item.access === 'allowed';
+                return (
                 <Pressable
                   key={item.key}
-                  onPress={() => go(item.key)}
-                  style={styles.navItem}
+                  onPress={() => open && go(item.key)}
+                  disabled={!open}
+                  accessibilityState={{ disabled: !open }}
+                  style={[styles.navItem, !open && styles.navItemClosed]}
                   android_ripple={{ color: colors.tealTint }}
                 >
                   <Ionicons
                     name={item.icon}
                     size={19}
-                    color={item.danger ? colors.error : colors.textMuted}
+                    color={item.danger ? colors.error : (open ? colors.textMuted : colors.border)}
                   />
-                  <AppText
-                    variant="bodyStrong"
-                    weight="semibold"
-                    color={item.danger ? colors.error : colors.text}
-                    style={{ flex: 1 }}
-                  >
-                    {item.label}
-                  </AppText>
-                  <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
+                  <View style={{ flex: 1 }}>
+                    <AppText
+                      variant="bodyStrong"
+                      weight="semibold"
+                      color={item.danger ? colors.error : (open ? colors.text : colors.textMuted)}
+                    >
+                      {item.label}
+                    </AppText>
+                    {!open && item.reasonText ? (
+                      <AppText variant="caption" color={colors.textMuted}>
+                        {item.reasonText}
+                      </AppText>
+                    ) : null}
+                  </View>
+                  <Ionicons name={open ? "chevron-forward" : "lock-closed"} size={15} color={colors.textMuted} />
                 </Pressable>
-              ))}
+                );
+              })}
             </View>
           ))}
+          <AppViewStatusLine counts={counts} />
         </ScrollView>
 
         {/* Fixed logout footer */}
@@ -233,6 +245,7 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     borderRadius: radius.md,
   },
+  navItemClosed: { opacity: 0.72 },
   logoutFooter: {
     borderTopWidth: 1,
     borderTopColor: colors.border,

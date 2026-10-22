@@ -12,6 +12,8 @@ import billService from "../../services/billService";
 import approvalService from "../../services/approvalService";
 import { useNavigation } from "@react-navigation/native";
 import { OWNER_NAV } from "./ownerNav";
+import { useAppView } from "../../context/AppViewContext";
+import AppViewStatusLine from "../../components/appView/AppViewStatusLine";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -27,6 +29,19 @@ export default function OwnerSidebar() {
   const insets = useSafeAreaInsets();
   const { logout, organization, token } = useAuth();
   const { isOpen, closeDrawer, translateX, scrimOpacity } = useDrawer();
+  // D2: what this owner may open comes from the server, not from OWNER_NAV
+  // implying that an owner may open everything in it.
+  const { sections } = useAppView();
+  const navSections = sections(OWNER_NAV);
+  const counts = navSections.reduce(
+    (acc, s) => ({
+      total: acc.total + s.counts.total,
+      allowed: acc.allowed + s.counts.allowed,
+      denied: acc.denied + s.counts.denied,
+      unknown: acc.unknown + s.counts.unknown,
+    }),
+    { total: 0, allowed: 0, denied: 0, unknown: 0 },
+  );
   const company = organization?.companyName || organization?.name || "Company";
 
   const enabled = apiConfigured() && !!token;
@@ -73,16 +88,30 @@ export default function OwnerSidebar() {
         </LinearGradient>
 
         <ScrollView contentContainerStyle={styles.navScroll} showsVerticalScrollIndicator={false}>
-          {OWNER_NAV.map((section) => (
+          {navSections.map((section) => (
             <View key={section.group} style={styles.section}>
               <AppText variant="label" muted style={styles.sectionLabel}>{section.group}</AppText>
               {section.items.map((item) => {
                 const badge = item.key === "OwnerApprovals" ? (pendingBills || undefined) : item.badge;
+                const open = item.access === 'allowed';
                 return (
-                  <Pressable key={item.key} onPress={() => go(item.key)} style={styles.navItem}>
-                    <Ionicons name={item.icon} size={19} color={colors.textMuted} />
-                    <AppText variant="bodyStrong" weight="semibold" color={colors.text} style={{ flex: 1 }}>{item.label}</AppText>
-                    {badge ? (
+                  <Pressable
+                    key={item.key}
+                    onPress={() => open && go(item.key)}
+                    disabled={!open}
+                    accessibilityState={{ disabled: !open }}
+                    style={[styles.navItem, !open && styles.navItemClosed]}
+                  >
+                    <Ionicons name={item.icon} size={19} color={open ? colors.textMuted : colors.border} />
+                    <View style={{ flex: 1 }}>
+                      <AppText variant="bodyStrong" weight="semibold" color={open ? colors.text : colors.textMuted}>
+                        {item.label}
+                      </AppText>
+                      {!open && item.reasonText ? (
+                        <AppText variant="caption" color={colors.textMuted}>{item.reasonText}</AppText>
+                      ) : null}
+                    </View>
+                    {badge && open ? (
                       <View style={styles.navBadge}><AppText mono weight="bold" color={colors.white} style={styles.navBadgeText}>{badge}</AppText></View>
                     ) : null}
                   </Pressable>
@@ -90,6 +119,7 @@ export default function OwnerSidebar() {
               })}
             </View>
           ))}
+          <AppViewStatusLine counts={counts} />
         </ScrollView>
 
         {/* Footer */}
@@ -114,6 +144,7 @@ const styles = StyleSheet.create({
   section: { marginBottom: spacing.md },
   sectionLabel: { marginLeft: 8, marginBottom: 6 },
   navItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: radius.md },
+  navItemClosed: { opacity: 0.72 },
   navBadge: { minWidth: 20, height: 20, paddingHorizontal: 6, borderRadius: 10, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
   navBadgeText: { fontSize: 10, lineHeight: 13 },
   navFooter: { borderTopWidth: 1, borderTopColor: colors.border, paddingHorizontal: spacing.md, paddingTop: spacing.sm },

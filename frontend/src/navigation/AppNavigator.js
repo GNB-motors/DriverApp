@@ -5,6 +5,9 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { DrawerProvider } from '../context/DrawerContext';
+import { useAppView, AppViewProvider } from '../context/AppViewContext';
+import AppViewNotice from '../components/appView/AppViewNotice';
+import { TAB_SECTIONS } from '../appView/appViewCatalogue';
 import FloatingTabBar from './FloatingTabBar';
 import { NAV_ICONS } from './NavIcons';
 import { colors } from '../components/ui';
@@ -97,31 +100,74 @@ function AuthStack() {
 }
 
 // ─── DRIVER & FIELD AGENT ───────────────────────────────────────────────────
+// D2: the tab bar is gated by the server's answer, like every other menu.
+//
+// A closed TAB is not mounted at all — unlike a sidebar entry, which stays
+// visible and explains itself, a tab is the app's primary shape and there is
+// nowhere to put "why not" on it. When nothing in the stack is permitted, the
+// stack shows an explicit notice naming the refusals instead of an empty tab
+// bar or a silent jump somewhere the user did not ask for.
+const TAB_SCREENS = {
+  HomeScreen,
+  VehiclesScreen,
+  TripsScreen,
+  AlertsScreen,
+  MoreScreen,
+  FieldAgentHomeScreen,
+  FuelLogScreen,
+  FieldAgentOrgsScreen,
+  FieldAgentProfileScreen,
+};
+
+/** Every tab in a stack, decorated with the server's verdict on each one. */
+function useGatedItems(which) {
+  const { sections } = useAppView();
+  const [{ items } = {}] = sections(TAB_SECTIONS[which] || []);
+  return items || [];
+}
+
 function DriverTabs() {
+  const items = useGatedItems('DRIVER');
+  const allowed = items.filter((i) => i.access === 'allowed');
+  if (!allowed.length) {
+    return <AppViewNotice title="Nothing here is available to you yet" items={items} />;
+  }
   return (
     <Tab.Navigator
       tabBar={(props) => <FloatingTabBar {...props} showFab />}
       screenOptions={({ route }) => ({ headerShown: false, tabBarIcon: tabIcon(route.name) })}
     >
-      <Tab.Screen name="Home" component={HomeScreen} options={{ tabBarLabel: 'Home' }} />
-      <Tab.Screen name="Vehicles" component={VehiclesScreen} options={{ tabBarLabel: 'Vehicles' }} />
-      <Tab.Screen name="Trips" component={TripsScreen} options={{ tabBarLabel: 'Trips' }} />
-      <Tab.Screen name="Alerts" component={AlertsScreen} options={{ tabBarLabel: 'Alerts' }} />
-      <Tab.Screen name="More" component={MoreScreen} options={{ tabBarLabel: 'More' }} />
+      {allowed.map((item) => (
+        <Tab.Screen
+          key={item.key}
+          name={item.key}
+          component={TAB_SCREENS[item.component] || HomeScreen}
+          options={{ tabBarLabel: item.label }}
+        />
+      ))}
     </Tab.Navigator>
   );
 }
 
 function FieldAgentTabs() {
+  const items = useGatedItems('FIELD_AGENT');
+  const allowed = items.filter((i) => i.access === 'allowed');
+  if (!allowed.length) {
+    return <AppViewNotice title="Nothing here is available to you yet" items={items} />;
+  }
   return (
     <Tab.Navigator
       tabBar={(props) => <FloatingTabBar {...props} />}
       screenOptions={({ route }) => ({ headerShown: false, tabBarIcon: tabIcon(route.name) })}
     >
-      <Tab.Screen name="Home" component={FieldAgentHomeScreen} options={{ tabBarLabel: 'Home' }} />
-      <Tab.Screen name="Fuel" component={FuelLogScreen} options={{ tabBarLabel: 'Fuel' }} />
-      <Tab.Screen name="Orgs" component={FieldAgentOrgsScreen} options={{ tabBarLabel: 'Orgs' }} />
-      <Tab.Screen name="Profile" component={FieldAgentProfileScreen} options={{ tabBarLabel: 'Profile' }} />
+      {allowed.map((item) => (
+        <Tab.Screen
+          key={item.key}
+          name={item.key}
+          component={TAB_SCREENS[item.component] || FieldAgentHomeScreen}
+          options={{ tabBarLabel: item.label }}
+        />
+      ))}
     </Tab.Navigator>
   );
 }
@@ -154,10 +200,16 @@ function DriverStackInner() {
 }
 
 function DriverStack() {
+  // D2: the driver sidebar calls useDrawer(); without a provider here it got the
+  // context's inert default, so the menu (and its server-gated entries) could
+  // never open. Owner/Manager stacks already had this.
   return (
-    <View style={styles.fill}>
-      <DriverStackInner />
-    </View>
+    <DrawerProvider>
+      <View style={styles.fill}>
+        <DriverStackInner />
+        <DriverSidebar />
+      </View>
+    </DrawerProvider>
   );
 }
 
@@ -178,9 +230,12 @@ function FieldAgentStackInner() {
 
 function FieldAgentStack() {
   return (
-    <View style={styles.fill}>
-      <FieldAgentStackInner />
-    </View>
+    <DrawerProvider>
+      <View style={styles.fill}>
+        <FieldAgentStackInner />
+        <FieldAgentSidebar />
+      </View>
+    </DrawerProvider>
   );
 }
 
@@ -267,22 +322,28 @@ export default function AppNavigator() {
     );
   }
 
-  // Use the native stack container directly
+  // Which STACK a user lands in is still the role's shape of the app — that is
+  // navigation architecture, not an access decision. What they may DO inside it
+  // is no longer read off the role: every menu and tab asks the server. A user
+  // with no permitted work in any stack still gets a truthful, empty one.
   const renderRoot = () => {
     if (!token || !user) return <AuthStack />;
-    
-    // Route by role
+
     if (user.role === 'OWNER' || user.role === 'SUPER_ADMIN') return <OwnerStack />;
     if (user.role === 'MANAGER') return <ManagerStack />;
     if (user.role === 'FIELD_AGENT') return <FieldAgentStack />;
     return <DriverStack />;
   };
 
-  return renderRoot();
+  return (
+    <AppViewProvider>
+      {renderRoot()}
+    </AppViewProvider>
+  );
 }
 
 const styles = StyleSheet.create({
   loading: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' },
   fill: { flex: 1 },
 });
-// Trigger hot reload
+// Trigger hot reload

@@ -8,6 +8,8 @@ import { useAuth } from "../../context/AuthContext";
 import { useDrawer } from "../../context/DrawerContext";
 import { useNavigation } from "@react-navigation/native";
 import { MANAGER_NAV } from "./managerNav";
+import { useAppView } from "../../context/AppViewContext";
+import AppViewStatusLine from "../../components/appView/AppViewStatusLine";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -16,6 +18,20 @@ export default function ManagerSidebar() {
   const insets = useSafeAreaInsets();
   const { logout, organization } = useAuth();
   const { isOpen, closeDrawer, translateX, scrimOpacity } = useDrawer();
+  // D2: the manager's menu is what the server permits, not what MANAGER_NAV
+  // implies. A manager in an org that has not bought ERP sees ERP entries
+  // closed and why — without an app release.
+  const { sections } = useAppView();
+  const navSections = sections(MANAGER_NAV);
+  const counts = navSections.reduce(
+    (acc, s) => ({
+      total: acc.total + s.counts.total,
+      allowed: acc.allowed + s.counts.allowed,
+      denied: acc.denied + s.counts.denied,
+      unknown: acc.unknown + s.counts.unknown,
+    }),
+    { total: 0, allowed: 0, denied: 0, unknown: 0 },
+  );
   const company = organization?.companyName || organization?.name || "Company";
 
   const confirmLogout = () => Alert.alert("Log out?", "You will need to sign in again.", [{ text: "Cancel", style: "cancel" }, { text: "Log out", style: "destructive", onPress: logout }]);
@@ -54,17 +70,35 @@ export default function ManagerSidebar() {
         </LinearGradient>
 
         <ScrollView contentContainerStyle={styles.navScroll} showsVerticalScrollIndicator={false}>
-          {MANAGER_NAV.map((section) => (
+          {navSections.map((section) => (
             <View key={section.group} style={styles.section}>
               <AppText variant="label" muted style={styles.sectionLabel}>{section.group}</AppText>
-              {section.items.map((item) => (
-                <Pressable key={item.key} onPress={() => go(item.key)} style={styles.navItem}>
-                  <Ionicons name={item.icon} size={19} color={colors.textMuted} />
-                  <AppText variant="bodyStrong" weight="semibold" color={colors.text} style={{ flex: 1 }}>{item.label}</AppText>
+              {section.items.map((item) => {
+                const open = item.access === 'allowed';
+                return (
+                <Pressable
+                  key={item.key}
+                  onPress={() => open && go(item.key)}
+                  disabled={!open}
+                  accessibilityState={{ disabled: !open }}
+                  style={[styles.navItem, !open && styles.navItemClosed]}
+                >
+                  <Ionicons name={item.icon} size={19} color={open ? colors.textMuted : colors.border} />
+                  <View style={{ flex: 1 }}>
+                    <AppText variant="bodyStrong" weight="semibold" color={open ? colors.text : colors.textMuted}>
+                      {item.label}
+                    </AppText>
+                    {!open && item.reasonText ? (
+                      <AppText variant="caption" color={colors.textMuted}>{item.reasonText}</AppText>
+                    ) : null}
+                  </View>
+                  <Ionicons name={open ? 'chevron-forward' : 'lock-closed'} size={15} color={colors.textMuted} />
                 </Pressable>
-              ))}
+                );
+              })}
             </View>
           ))}
+          <AppViewStatusLine counts={counts} />
         </ScrollView>
 
         <View style={[styles.navFooter, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
@@ -88,6 +122,7 @@ const styles = StyleSheet.create({
   section: { marginBottom: spacing.md },
   sectionLabel: { marginLeft: 8, marginBottom: 6 },
   navItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: radius.md },
+  navItemClosed: { opacity: 0.72 },
   navFooter: { borderTopWidth: 1, borderTopColor: colors.border, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   backItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: radius.md },
 });

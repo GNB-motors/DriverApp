@@ -9,29 +9,32 @@ import { useNavigation } from "@react-navigation/native";
 import { AppText, colors, spacing, radius } from "../../../components/ui";
 import { useAuth } from "../../../context/AuthContext";
 import { useDrawer, DRAWER_WIDTH_EXPORT } from "../../../context/DrawerContext";
+import { useAppView } from "../../../context/AppViewContext";
+import AppViewStatusLine from "../../../components/appView/AppViewStatusLine";
+import { FIELD_AGENT_SIDEBAR_ITEMS } from "./fieldAgentNav";
 
-const FIELD_AGENT_SIDEBAR_ITEMS = [
-  {
-    group: "My Work",
-    items: [
-      { key: "Fuel",          label: "Fuel log",        icon: "water-outline" },
-    ],
-  },
-  {
-    group: "Settings",
-    items: [
-      { key: "LanguageScreen", label: "Language",       icon: "language-outline" },
-      { key: "SOSOptions",     label: "Emergency SOS",  icon: "alert-circle-outline", danger: true },
-      { key: "Profile",        label: "Profile",        icon: "person-outline" },
-    ],
-  },
-];
-
+/**
+ * Field-agent sidebar. D2: entries are data (fieldAgentNav.js) carrying the API
+ * operations their screens perform; whether one opens is the server's answer for
+ * this user in this org, never a role map. A refused or uncheckable entry stays
+ * visible and inert and says why.
+ */
 export default function FieldAgentSidebar() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { user, organization, logout } = useAuth();
   const { isOpen, translateX, scrimOpacity, closeDrawer } = useDrawer();
+  const { sections } = useAppView();
+  const navSections = sections(FIELD_AGENT_SIDEBAR_ITEMS);
+  const counts = navSections.reduce(
+    (acc, s) => ({
+      total: acc.total + s.counts.total,
+      allowed: acc.allowed + s.counts.allowed,
+      denied: acc.denied + s.counts.denied,
+      unknown: acc.unknown + s.counts.unknown,
+    }),
+    { total: 0, allowed: 0, denied: 0, unknown: 0 },
+  );
 
   if (!isOpen) return null;
 
@@ -84,20 +87,36 @@ export default function FieldAgentSidebar() {
         </LinearGradient>
 
         <ScrollView contentContainerStyle={[styles.navScroll, { paddingBottom: spacing.lg }]} showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
-          {FIELD_AGENT_SIDEBAR_ITEMS.map((section) => (
+          {navSections.map((section) => (
             <View key={section.group} style={styles.section}>
               <AppText variant="label" muted style={styles.sectionLabel}>{section.group}</AppText>
-              {section.items.map((item) => (
-                <Pressable key={item.key} onPress={() => go(item.key)} style={styles.navItem} android_ripple={{ color: colors.tealTint }}>
-                  <Ionicons name={item.icon} size={19} color={item.danger ? colors.error : colors.textMuted} />
-                  <AppText variant="bodyStrong" weight="semibold" color={item.danger ? colors.error : colors.text} style={{ flex: 1 }}>
-                    {item.label}
-                  </AppText>
-                  <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
+              {section.items.map((item) => {
+                const open = item.access === 'allowed';
+                return (
+                <Pressable
+                  key={item.key}
+                  onPress={() => open && go(item.key)}
+                  disabled={!open}
+                  accessibilityState={{ disabled: !open }}
+                  style={[styles.navItem, !open && styles.navItemClosed]}
+                  android_ripple={{ color: colors.tealTint }}
+                >
+                  <Ionicons name={item.icon} size={19} color={item.danger ? colors.error : (open ? colors.textMuted : colors.border)} />
+                  <View style={{ flex: 1 }}>
+                    <AppText variant="bodyStrong" weight="semibold" color={item.danger ? colors.error : (open ? colors.text : colors.textMuted)}>
+                      {item.label}
+                    </AppText>
+                    {!open && item.reasonText ? (
+                      <AppText variant="caption" color={colors.textMuted}>{item.reasonText}</AppText>
+                    ) : null}
+                  </View>
+                  <Ionicons name={open ? "chevron-forward" : "lock-closed"} size={15} color={colors.textMuted} />
                 </Pressable>
-              ))}
+                );
+              })}
             </View>
           ))}
+          <AppViewStatusLine counts={counts} />
         </ScrollView>
 
         <View style={[styles.logoutFooter, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
@@ -127,6 +146,7 @@ const styles = StyleSheet.create({
   section: { marginBottom: spacing.md },
   sectionLabel: { marginLeft: 8, marginBottom: 4 },
   navItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 13, borderRadius: radius.md },
+  navItemClosed: { opacity: 0.72 },
   logoutFooter: { borderTopWidth: 1, borderTopColor: colors.border, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   logoutBtn: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 13, borderRadius: radius.md },
 });
