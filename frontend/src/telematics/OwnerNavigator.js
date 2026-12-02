@@ -3,7 +3,6 @@ import { FleetCrewScreen } from "./screens/CrewScreens";
 import { OwnerCaptures } from "./screens/OwnerReportScreens";
 import TeamAccessScreen from './screens/TeamAccessScreen';
 import { OwnerReportSection, OwnerReport, OwnerReportRows, OwnerRecord, OwnerFinance, OwnerTrends, ReportSettings, OwnerEscalations, OwnerEscalation, OwnerCalls, OwnerTripList } from './screens/OwnerReportScreens';
-import { Messages, NewConversation, Conversation } from './screens/OwnerCommunicationScreens';
 import useOwnerRequest from './hooks/useOwnerRequest';
 import DefLedgerScreen from './screens/DefLedgerScreen';
 import HistoricalTripScreen from './screens/HistoricalTripScreen';
@@ -18,12 +17,12 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../components/ui';
-import CurvedTabBar from '../navigation/CurvedTabBar';
 import { useAuth } from '../context/AuthContext';
 import { TelematicsApiProvider } from './context/TelematicsApiContext';
 import { ManagerDataProvider, useManagerData } from './context/ManagerDataContext';
 import * as Screens from './screens/ManagerScreens';
-import { ManagerReviews } from './experience/ManagerActions';
+import { ManagerActionHome, ManagerDriverDetail, ManagerReviews } from './experience/ManagerActions';
+import { FloatingPillTabBar } from './components/RedesignPrimitives';
 import * as Owner from './screens/OwnerScreens';
 import FleetMapScreen from './screens/FleetMapScreen';
 import ChooseLanguageScreen from '../screens/driver/account/ChooseLanguageScreen';
@@ -32,10 +31,10 @@ const icons = { Home: 'home-outline', Today: 'sunny-outline', Live: 'map-outline
 function OwnerTabs() {
   const { data } = useManagerData();
   const unread = data?.alertFeed?.unacknowledgedCount || 0;
-  return <Tab.Navigator tabBar={(props) => <CurvedTabBar {...props} />} screenOptions={({ route }) => ({ headerShown: false, tabBarIcon: ({ color, size }) => <Ionicons name={icons[route.name]} size={size} color={color} /> })}>
-    <Tab.Screen name="Home" component={OwnerReport} />
+  return <Tab.Navigator tabBar={(props) => <FloatingPillTabBar {...props} />} screenOptions={({ route }) => ({ headerShown: false, tabBarIcon: ({ color, size }) => <Ionicons name={icons[route.name]} size={size} color={color} /> })}>
+    <Tab.Screen name="Home" component={ManagerActionHome} />
+    <Tab.Screen name="Drivers" component={Operations.DriverRoster} />
     <Tab.Screen name="Live" component={Screens.ManagerLive} />
-    <Tab.Screen name="Fleet" component={Screens.Fleet} />
     <Tab.Screen name="Alerts" component={Screens.Alerts} options={{ tabBarBadge: unread || undefined }} />
     <Tab.Screen name="More" component={Owner.More} />
   </Tab.Navigator>;
@@ -83,9 +82,6 @@ export default function OwnerNavigator() {
     <Stack.Screen name="Alerts" component={Screens.Alerts} />
     <Stack.Screen name="Owner escalation" component={OwnerEscalation} />
     <Stack.Screen name="Owner calls" component={OwnerCalls} />
-    <Stack.Screen name="Messages" component={Messages} />
-    <Stack.Screen name="New conversation" component={NewConversation} />
-    <Stack.Screen name="Conversation" component={Conversation} />
     <Stack.Screen name="Fuel & AdBlue" component={DefLedgerScreen} />
     <Stack.Screen name="AdBlue & DEF Ledger" component={DefLedgerScreen} />
     <Stack.Screen name="AdBlue / DEF" component={DefLedgerScreen} />

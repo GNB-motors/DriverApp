@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Linking, Platform, View, TouchableOpacity, StyleSheet } from 'react-native';
+import { Linking, Platform, Pressable, Switch, View, StyleSheet } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Speech from 'expo-speech';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText, Card, colors, radius, spacing, Badge } from '../../components/ui';
@@ -9,6 +10,15 @@ import { DriverInbox } from '../screens/DriverScreens';
 import { OperationalForm, RecordList, RecordDetail } from '../workflows/OperationalScreens';
 import { FleetRecords } from '../workflows/FleetOperationalScreens';
 import { ActionButton, ExperiencePage, UnavailableScreen, useExperienceCopy } from './ExperienceUI';
+import { R } from '../theme/redesignTheme';
+import { SectionLabel } from '../components/RedesignPrimitives';
+
+const VOICE_PREF_KEY = 'hs_daily_report_voice_auto';
+const VOICE_SAMPLES = {
+  en: 'Today 7 trips, 850 km loaded. 3 bills are waiting for you.',
+  hi: 'आज 7 ट्रिप, 850 किमी लोडेड। 3 बिल आपकी मंज़ूरी के लिए रुके हैं।',
+  bn: 'আজ ৭টি ট্রিপ, ৮৫০ কিমি লোডেড। ৩টি বিল আপনার অনুমোদনের অপেক্ষায়।',
+};
 
 export function ExperienceSettings({ navigation }) {
   const c = useExperienceCopy();
@@ -16,24 +26,43 @@ export function ExperienceSettings({ navigation }) {
   const { user } = useAuth();
   const [error, setError] = useState('');
   const [playing, setPlaying] = useState(false);
+  const [autoVoice, setAutoVoice] = useState(true);
 
-  useEffect(() => () => { Speech.stop(); }, []);
+  useEffect(() => {
+    AsyncStorage.getItem(VOICE_PREF_KEY)
+      .then((val) => {
+        if (val != null) setAutoVoice(val === '1');
+      })
+      .catch(() => {});
+    return () => {
+      Speech.stop();
+    };
+  }, []);
+
+  const toggleAutoVoice = () => {
+    const next = !autoVoice;
+    setAutoVoice(next);
+    AsyncStorage.setItem(VOICE_PREF_KEY, next ? '1' : '0').catch(() => {});
+  };
+
+  const langCode = ['hi', 'bn'].includes(language) ? language : 'en';
+  const langEnName = langCode === 'hi' ? 'Hindi' : langCode === 'bn' ? 'Bengali' : 'English';
+  const samplePhrase = VOICE_SAMPLES[langCode] || VOICE_SAMPLES.en;
 
   const testVoice = async () => {
     setError('');
     setPlaying(true);
     try {
       const voices = await Speech.getAvailableVoicesAsync();
-      const code = ['hi', 'bn'].includes(language) ? language : 'en';
-      const voice = voices.find(item => item.language?.toLowerCase().startsWith(code));
+      const voice = voices.find((item) => item.language?.toLowerCase().startsWith(langCode));
       if (!voice) {
         setError(c('voiceUnavailable'));
         setPlaying(false);
         return;
       }
       await Speech.stop();
-      Speech.speak(c('testPhrase'), {
-        language: code,
+      Speech.speak(samplePhrase, {
+        language: langCode,
         voice: voice.identifier,
         onDone: () => setPlaying(false),
         onError: () => {
@@ -48,131 +77,146 @@ export function ExperienceSettings({ navigation }) {
   };
 
   const LANGUAGES = [
-    { code: 'en', title: 'English', subtitle: 'English · Latin Script', glyph: 'A' },
-    { code: 'hi', title: 'हिन्दी', subtitle: 'Hindi · देवनागरी लिपि', glyph: 'अ' },
-    { code: 'bn', title: 'বাংলা', subtitle: 'Bengali · বাংলা লিপি', glyph: 'অ' },
+    { code: 'en', title: 'English', subtitle: 'English' },
+    { code: 'hi', title: 'हिन्दी', subtitle: 'Hindi' },
+    { code: 'bn', title: 'বাংলা', subtitle: 'Bengali' },
   ];
 
   return (
-    <ExperiencePage
-      title={c('settings')}
-      subtitle="Display language, voice guidance and background permissions."
-      navigation={navigation}
-    >
-      {/* ── 1. DISPLAY LANGUAGE ── */}
-      <Card style={{ gap: 14 }}>
-        <View>
-          <AppText variant="h3" weight="bold">{c('language')}</AppText>
-          <AppText variant="caption" muted style={{ marginTop: 2 }}>
-            Applied immediately across the whole app including numbers, dates, and reports.
+    <ExperiencePage title={c('settings')} navigation={navigation}>
+      <SectionLabel title="APP LANGUAGE" />
+
+      <View style={{ gap: 8 }}>
+        {LANGUAGES.map((item) => {
+          const isSelected = langCode === item.code;
+          return (
+            <Pressable
+              key={item.code}
+              onPress={() => setLanguage(item.code)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: isSelected }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 12,
+                minHeight: 68,
+                paddingHorizontal: 16,
+                paddingVertical: 10,
+                borderRadius: 18,
+                backgroundColor: R.card,
+                borderWidth: isSelected ? 2 : 1,
+                borderColor: isSelected ? R.blue : R.border,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <AppText variant="h3" weight="extrabold" color={R.ink} style={{ fontSize: 19 }}>
+                  {item.title}
+                </AppText>
+                <AppText variant="small" color={R.muted}>
+                  {item.subtitle}
+                </AppText>
+              </View>
+              <View
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: 12,
+                  borderWidth: isSelected ? 7 : 2,
+                  borderColor: isSelected ? R.blue : R.inputBorder,
+                  backgroundColor: R.card,
+                }}
+              />
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          paddingHorizontal: 16,
+          paddingVertical: 14,
+          borderRadius: 18,
+          backgroundColor: R.card,
+          borderWidth: 1,
+          borderColor: R.border,
+        }}
+      >
+        <View style={{ flex: 1 }}>
+          <AppText variant="body" weight="bold" color={R.ink}>
+            Read the daily report out loud
+          </AppText>
+          <AppText variant="small" color={R.muted}>
+            At 9 pm, in {langEnName}
           </AppText>
         </View>
+        <Switch
+          value={autoVoice}
+          onValueChange={toggleAutoVoice}
+          trackColor={{ false: '#C9CFDD', true: R.blue }}
+          thumbColor="#FFFFFF"
+        />
+      </View>
 
-        <View style={{ gap: 10 }}>
-          {LANGUAGES.map((item) => {
-            const isSelected = language === item.code || (!language && item.code === 'en');
-            return (
-              <TouchableOpacity
-                key={item.code}
-                onPress={() => setLanguage(item.code)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: 14,
-                  borderRadius: radius.md,
-                  borderWidth: isSelected ? 2 : 1,
-                  borderColor: isSelected ? colors.primary : colors.border,
-                  backgroundColor: isSelected ? colors.blueTint : colors.surface,
-                }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <View
-                    style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 18,
-                      backgroundColor: isSelected ? colors.primary : '#F1F5F9',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <AppText
-                      weight="bold"
-                      color={isSelected ? colors.white : '#475569'}
-                      style={{ fontSize: 16 }}
-                    >
-                      {item.glyph}
-                    </AppText>
-                  </View>
-                  <View>
-                    <AppText weight="bold" color={isSelected ? colors.primaryDeep : colors.text}>
-                      {item.title}
-                    </AppText>
-                    <AppText variant="caption" muted>
-                      {item.subtitle}
-                    </AppText>
-                  </View>
-                </View>
-
-                {isSelected ? (
-                  <Ionicons name="checkmark-circle" size={22} color={colors.primary} />
-                ) : (
-                  <View
-                    style={{
-                      width: 20,
-                      height: 20,
-                      borderRadius: 10,
-                      borderWidth: 1.5,
-                      borderColor: '#CBD5E1',
-                    }}
-                  />
-                )}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </Card>
-
-      {/* ── 2. SPOKEN GUIDANCE & VOICE ── */}
-      <Card style={{ gap: 12 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Ionicons name="volume-high-outline" size={20} color={colors.primary} />
-          <AppText variant="h3" weight="bold">Spoken Guidance & Audio</AppText>
-        </View>
-        <AppText variant="small" muted>
-          Listen to spoken summaries of your morning reports and fleet notifications in your chosen language.
+      <View
+        style={{
+          borderRadius: 18,
+          backgroundColor: R.card,
+          borderWidth: 1,
+          borderColor: R.border,
+          padding: 16,
+          gap: 10,
+        }}
+      >
+        <SectionLabel title="YOU WILL HEAR" style={{ paddingHorizontal: 0 }} />
+        <AppText variant="body" color={R.ink} style={{ fontSize: 16, lineHeight: 22 }}>
+          “{samplePhrase}”
         </AppText>
-        <ActionButton
-          label={playing ? "Playing voice sample…" : c('testVoice')}
+        <Pressable
           onPress={testVoice}
           disabled={playing}
-        />
-        {error ? <AppText color={colors.error} variant="caption">{error}</AppText> : null}
-      </Card>
+          style={{
+            minHeight: 48,
+            borderRadius: 14,
+            backgroundColor: R.blueTint,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            opacity: playing ? 0.6 : 1,
+          }}
+        >
+          <Ionicons name="play" size={16} color={R.blue} />
+          <AppText variant="body" weight="bold" color={R.blue}>
+            {playing ? 'Playing sample…' : 'Play this'}
+          </AppText>
+        </Pressable>
+        {error ? <AppText color={R.redInk} variant="caption">{error}</AppText> : null}
+      </View>
 
-      {/* ── 3. BACKGROUND ALERTS & BATTERY OPTIMIZATION ── */}
-      <Card style={{ gap: 12 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Ionicons name="battery-charging-outline" size={20} color="#D97706" />
-          <AppText variant="h3" weight="bold">Background Alerts & Battery</AppText>
-        </View>
-        <AppText variant="small" muted>
-          Ensure real-time push alerts, emergency SOS alarms, and background updates are never delayed or put to sleep by your device.
+      <Pressable
+        onPress={() => navigation.navigate('Battery help')}
+        style={{
+          padding: 14,
+          borderRadius: 14,
+          backgroundColor: R.amberTint,
+          borderWidth: 1,
+          borderColor: R.amberStroke,
+        }}
+      >
+        <AppText variant="small" weight="semibold" color={R.amberInk}>
+          If alerts come late, turn off battery saver for this app in phone settings.
         </AppText>
-        <ActionButton
-          label="Review Battery & Alert Restrictions"
-          tone="secondary"
-          onPress={() => navigation.navigate('Battery help')}
-        />
-      </Card>
+      </Pressable>
 
-      {user?.role === 'DRIVER' && (
+      {user?.role === 'DRIVER' ? (
         <>
           <ActionButton label="Privacy & consent" tone="secondary" onPress={() => navigation.navigate('Privacy & consent')} />
           <ActionButton label="Location sharing" tone="secondary" onPress={() => navigation.navigate('Location sharing')} />
         </>
-      )}
+      ) : null}
     </ExperiencePage>
   );
 }

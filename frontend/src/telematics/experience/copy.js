@@ -141,5 +141,14 @@ const rows = {
   filterUrgent: ['Urgent', 'ज़रूरी', 'জরুরি'],
   filterMoving: ['Moving', 'चल रहे', 'চলमान'],
   filterStopped: ['Stopped', 'रुके हुए', 'থামানো'],
+  todaySoFar: ['Today so far', 'आज अब तक', 'আজ এখন পর্যন্ত'],
+  needsYouNow: ['Needs you now', 'अभी ध्यान दें', 'এখনই দেখুন'],
+  tripsCountLabel: ['trips', 'ट्रिप', 'ট্রিপ'],
+  loadedLabel: ['loaded', 'लोडेड', 'লোডেড'],
+  trucksMovingLabel: ['trucks moving', 'ट्रक चल रहे', 'ট্রাক চলছে'],
+  callShort: ['Call', 'कॉल', 'কল'],
+  openShort: ['Open', 'खोलें', 'খুলুন'],
+  checkAction: ['Check', 'जाँचें', 'যাচাই'],
+  reviewAction: ['Review', 'समीक्षा', 'পর্যালোচনা'],
 };
 export const experienceCopy = Object.fromEntries(['en', 'hi', 'bn'].map((language, index) => [language, Object.fromEntries(Object.entries(rows).map(([key, values]) => [key, values[index]]))]));

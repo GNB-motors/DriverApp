@@ -1,39 +1,47 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  View,
-  ScrollView,
-  Pressable,
-  StyleSheet,
-  Linking,
-  RefreshControl,
-  Platform,
+  ActivityIndicator,
   Alert,
-  Modal,
-  Image,
+  Linking,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  View,
 } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppText, Card, Skeleton, SkeletonCard, BottomSheet, colors, spacing, radius, elevation } from '../../components/ui';
+import Svg, { Path } from 'react-native-svg';
+import { AppText } from '../../components/ui';
+import { CardListSkeleton, DetailSkeleton, HomeSkeleton } from '../components/SkeletonLoader';
+import { OnboardingEmptyCard, QuickEmptyActions } from '../components/OnboardingEmptyCard';
 import { useAuth } from '../../context/AuthContext';
 import { useManagerData } from '../context/ManagerDataContext';
 import useOwnerRequest from '../hooks/useOwnerRequest';
-import { RequestState } from '../components/FormControls';
 import { managerCardsFromResponse } from '../services/liveData';
 import { DriverDetail, ManagerLive } from '../screens/ManagerScreens';
 import FleetMap from '../components/FleetMap';
-import { ActionButton, ExperiencePage, UnavailableScreen, useExperienceCopy } from './ExperienceUI';
-import { GNB_LOGO_URI } from './gnbLogoUri';
-import {
-  FleetTopBar,
-  FleetPulseSection,
-  FleetTodayHighlights,
-  OperationalHubSection,
-  RecentExceptionsSection,
-} from '../components/FleetDashboardElements';
+import { UnavailableScreen, useExperienceCopy } from './ExperienceUI';
 import ApprovalsScreen from '../screens/ApprovalsScreen';
-import { DateSelector, Highlight } from '../components/OwnerReportView';
 import { istDay, hisabTiles } from '../services/ownerReport';
+import {
+  R,
+  TAB_BAR_CLEARANCE,
+  firstName,
+  formatInr,
+  getInitials,
+} from '../theme/redesignTheme';
+import {
+  AppTopBar,
+  BranchPickerSheet,
+  DrivingSafetySheet,
+  FlatHeader,
+  RemindMeLaterSheet,
+  SectionLabel,
+  TonePill,
+  VerticalTimeline,
+} from '../components/RedesignPrimitives';
 
 function useCards() {
   const { service, branchId, lastPush } = useManagerData();
@@ -42,7 +50,7 @@ function useCards() {
   const request = useOwnerRequest(
     `manager-cards:${branchId}`,
     async () => managerCardsFromResponse(await service.managerCards(branch)),
-    30000
+    30000,
   );
   const reload = request.reload;
   useEffect(() => {
@@ -51,230 +59,236 @@ function useCards() {
   return request;
 }
 
-function useActRate() {
-  const { service, branchId } = useManagerData();
-  const branch = branchId === 'all' ? undefined : branchId;
-  return useOwnerRequest(
-    `manager-act-rate:${branchId}`,
-    async () => {
-      try {
-        const res = await service.managerCardsActRate(branch);
-        return res?.data || res || null;
-      } catch {
-        return null;
-      }
-    },
-    120000
-  );
-}
-
 function formatRelativeTime(isoString) {
   if (!isoString) return '';
   try {
     const diffMs = Date.now() - new Date(isoString).getTime();
     const diffMins = Math.floor(diffMs / 60000);
-    if (diffMins < 1) return 'Just now';
-    if (diffMins < 60) return `${diffMins}m ago`;
+    if (diffMins < 1) return 'just now';
+    if (diffMins < 60) return `${diffMins} min ago`;
     const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return `${diffHours}h ago`;
-    return `${Math.floor(diffHours / 24)}d ago`;
+    if (diffHours < 24) return `${diffHours} h ago`;
+    return `${Math.floor(diffHours / 24)} d ago`;
   } catch {
     return '';
   }
 }
 
+function formatShortTime(isoString) {
+  if (!isoString) return '';
+  try {
+    return new Date(isoString).toLocaleTimeString('en-IN', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+  } catch {
+    return '';
+  }
+}
+
+function isUrgentCard(card) {
+  return (card?.score?.severity || 1) >= 2 || (card?.priority || 0) > 50;
+}
+
+function cardPrimaryAction(card, c) {
+  const type = String(card?.type || '').toUpperCase();
+  if (type.includes('FUEL') || type.includes('DIESEL') || type.includes('DEF')) {
+    return { kind: 'fuel', label: c('checkAction') || 'Check' };
+  }
+  if (type.includes('BILL') || type.includes('APPROV') || type.includes('REVIEW') || type.includes('ADVANCE')) {
+    return { kind: 'approvals', label: c('reviewAction') || 'Review' };
+  }
+  if (type.includes('PAPER') || type.includes('DOC')) {
+    return { kind: 'papers', label: c('checkAction') || 'Check' };
+  }
+  const hasPhone =
+    card?.driverSide?.crew?.[0]?.phone ||
+    card?.subject?.phone ||
+    card?.driverSide?.phone;
+  if (hasPhone) return { kind: 'call', label: c('callShort') || 'Call' };
+  return { kind: 'detail', label: c('openShort') || 'Open' };
+}
+
+function extractDigestSummary(dailyData, fleetData, c) {
+  const sections = Array.isArray(dailyData?.sections)
+    ? Object.fromEntries(dailyData.sections.map((s) => [s.id, s]))
+    : dailyData?.sections || {};
+  const work = sections.yesterdaysWork?.numbers || {};
+  const money = sections.moneyOut?.numbers || {};
+  const tiles = hisabTiles(dailyData, { today: true });
+
+  const tripsCount = tiles.find((t) => t.key === 'trips')?.value;
+  const loadedKm = tiles.find((t) => t.key === 'km')?.value;
+  const dieselInr = tiles.find((t) => t.key === 'diesel')?.value;
+
+  const dieselLitres =
+    money.dieselLitres ??
+    work.dieselLitres ??
+    sections.diesel?.metrics?.litres?.value ??
+    null;
+  const refuelFills =
+    money.dieselCount ??
+    sections.diesel?.metrics?.count?.value ??
+    null;
+
+  const fuelLogs = Array.isArray(fleetData?.fuel) ? fleetData.fuel : [];
+  const flaggedFuel = fuelLogs.filter(
+    (f) => String(f.status || '').toUpperCase().includes('FLAG') || Number(f.varianceLitres || 0) < -5,
+  );
+  const lossLitres =
+    money.fuelLossLitres ??
+    sections.diesel?.metrics?.lossLitres?.value ??
+    (flaggedFuel.length
+      ? flaggedFuel.reduce((sum, f) => sum + Math.abs(Number(f.varianceLitres || 0)), 0)
+      : null);
+  const lossInr =
+    money.fuelLossInr ??
+    sections.diesel?.metrics?.lossAmount?.value ??
+    null;
+
+  const idlingVehicles = (fleetData?.vehicles || []).filter((v) => v.status === 'idling');
+  const idlingInr =
+    money.idlingInr ??
+    sections.idling?.metrics?.amount?.value ??
+    null;
+  const idlingMinutes =
+    sections.idling?.metrics?.minutes?.value ??
+    work.idlingMinutes ??
+    null;
+
+  return {
+    tripsCount,
+    loadedKm,
+    dieselInr,
+    dieselLitres,
+    refuelFills,
+    lossInr,
+    lossLitres,
+    flaggedFuelCount: flaggedFuel.length,
+    idlingInr,
+    idlingMinutes,
+    idlingTrucksCount: idlingVehicles.length,
+    labels: {
+      trips: c('tripsCountLabel') || 'trips',
+      loaded: c('loadedLabel') || 'loaded',
+      moving: c('trucksMovingLabel') || 'trucks moving',
+    },
+  };
+}
+
+/**
+ * R01: Unified Manager & Owner Home
+ * - TopBar (Highway Sahayak + locked branch for Manager / interactive switcher for Owner + Messages badge)
+ * - Hero Blue Today Summary Card -> Today's report (Owner report)
+ * - Needs you now action cards -> Card detail (R06) / Quick action + Driving call safety check (R16)
+ * - 2x2 Operational Toolkit Grid (Approvals, Trips, Fuel, Papers)
+ */
 export function ManagerActionHome({ navigation }) {
   const c = useExperienceCopy();
-  const { user } = useAuth();
-  const userName = user?.name || user?.firstName || (user?.phone ? `+${user.phone}` : 'Manager');
-  const rawRole = (user?.role || '').toLowerCase();
-  const userRole = rawRole === 'owner' ? 'Owner' : rawRole === 'manager' ? 'Branch Manager' : rawRole ? (rawRole.charAt(0).toUpperCase() + rawRole.slice(1)) : 'Branch Manager';
   const insets = useSafeAreaInsets();
-  const { service, branchId, selectBranch, setBranchId, branches, canSwitchBranch, data, refresh, loading: fleetLoading } = useManagerData();
+  const {
+    service,
+    branchId,
+    setBranchId,
+    selectBranch,
+    branches,
+    canSwitchBranch,
+    data,
+    loading: fleetLoading,
+    refresh,
+  } = useManagerData();
+
   const request = useCards();
-  const actRateReq = useActRate();
-
-  const [filter, setFilter] = useState('all');
-  const [showAllCards, setShowAllCards] = useState(false);
-  const [branchSheetOpen, setBranchSheetOpen] = useState(false);
-  const [snoozeModalCard, setSnoozeModalCard] = useState(null);
-  const [safetyCallCard, setSafetyCallCard] = useState(null);
-  const [actionInProgress, setActionInProgress] = useState({});
-  const [reportDate, setReportDate] = useState(istDay());
-
+  const reportDate = istDay();
   const branch = branchId === 'all' ? undefined : branchId;
-  const currentBranchName = branches.find((b) => b.id === branchId)?.name || c('allBranches');
+  const currentBranchName =
+    branches.find((b) => String(b.id) === String(branchId))?.name ||
+    (branchId === 'all' ? c('allBranches') : 'Selected branch');
 
-  // Same source as the owner's boxes and the web Daily Digest: GET /owner-report.
   const dailyRequest = useOwnerRequest(
     `manager-daily-digest:${branchId}:${reportDate}`,
     () => service.dailyDigest(reportDate, branch),
-    60000
+    60000,
   );
 
-  // Pull-to-refresh
+  const approvalsReq = useOwnerRequest(
+    `home-approvals-count:${branchId}`,
+    async () => {
+      try {
+        const [waCounts, faCounts] = await Promise.allSettled([
+          service.whatsappDraftCounts(branch),
+          service.fieldAgentApprovalCounts(branch),
+        ]);
+        const wa = waCounts.status === 'fulfilled' ? Number(waCounts.value?.READY || 0) : 0;
+        const fa = faCounts.status === 'fulfilled' ? Number(faCounts.value?.PENDING || 0) : 0;
+        return wa + fa;
+      } catch {
+        return null;
+      }
+    },
+    60000,
+  );
+
   const [refreshing, setRefreshing] = useState(false);
+  const [branchSheetOpen, setBranchSheetOpen] = useState(false);
+  const [showAllCards, setShowAllCards] = useState(false);
+  const [safetyCallCard, setSafetyCallCard] = useState(null);
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.allSettled([request.reload(), refresh(), actRateReq.reload(), dailyRequest.reload()]);
+    await Promise.allSettled([
+      request.reload(),
+      refresh(),
+      dailyRequest.reload(),
+      approvalsReq.reload(),
+    ]);
     setRefreshing(false);
-  }, [request, refresh, actRateReq, dailyRequest]);
+  }, [request, refresh, dailyRequest, approvalsReq]);
 
-  const dailyHighlights = hisabTiles(dailyRequest.data, { today: reportDate === istDay() });
-
-  const handleHighlightPress = (tile) => {
-    if (tile.key === 'trips') {
-      navigation.navigate('Fleet trips', {
-        timePreset: 'TODAY',
-        date: reportDate,
-        title: 'Trips Started Today',
-      });
-    } else if (tile.key === 'km') {
-      navigation.navigate('Fleet trips', {
-        timePreset: 'TODAY',
-        filter: 'distance',
-        highlightMetric: 'distance',
-        date: reportDate,
-        title: 'Loaded Kilometers',
-      });
-    } else if (tile.key === 'diesel') {
-      navigation.navigate('Fuel logs', {
-        fuelType: 'DIESEL',
-        date: reportDate,
-        title: 'Diesel Billed',
-      });
-    } else if (tile.key === 'bills') {
-      navigation.navigate('Manager approvals', {
-        filter: 'ALL',
-        category: 'BILLS',
-        date: reportDate,
-        title: 'Driver Bills & Advances',
-      });
-    } else if (tile.route) {
-      navigation.navigate(tile.route);
-    }
-  };
-
-  // Fleet Pulse metrics
   const vehicles = data?.vehicles || [];
-  const movingVehicles = vehicles.filter((v) => v.status === 'moving').length;
-  const idlingVehicles = vehicles.filter((v) => v.status === 'idling').length;
-  const stoppedVehicles = vehicles.filter((v) => v.status === 'stopped').length;
-  const offlineVehicles = vehicles.filter((v) => v.status === 'offline').length;
-  const driversOnDuty = (data?.drivers || []).length;
+  const movingCount = vehicles.filter((v) => v.status === 'moving').length;
+  const activeTripsCount = useMemo(() => {
+    const trips = data?.trips || [];
+    return trips.filter((t) => {
+      const st = String(t.status || '').toLowerCase();
+      return st.includes('transit') || st === 'active' || st === 'open' || st === 'started';
+    }).length;
+  }, [data?.trips]);
 
-  // Real operational telemetry metrics for home dashboard
-  const totalDistanceToday = useMemo(() => {
-    let km = 0;
-    for (const v of vehicles) {
-      if (Number.isFinite(v.todayKm) && v.todayKm > 0) km += v.todayKm;
-    }
-    if (km === 0 && Array.isArray(data?.trips)) {
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
-      const todayTime = todayStart.getTime();
-      for (const t of data.trips) {
-        if (t.startedAt && new Date(t.startedAt).getTime() >= todayTime) {
-          km += (Number(t.distanceKm) || 0);
-        }
-      }
-    }
-    return Math.round(km);
-  }, [vehicles, data?.trips]);
+  const complianceIssuesCount = useMemo(
+    () => vehicles.filter((v) => Array.isArray(v.missingDocTypes) && v.missingDocTypes.length > 0).length,
+    [vehicles],
+  );
 
-  const lowFuelVehicles = useMemo(() => {
-    return vehicles.filter((v) => {
-      if (Number.isFinite(v.primaryFuelLevel) && v.primaryFuelLevel > 0 && v.primaryFuelLevel < 20) return true;
-      if (Number.isFinite(v.fuelLitres) && v.fuelLitres > 0 && v.fuelLitres < 35) return true;
-      return false;
-    });
-  }, [vehicles]);
+  const digestSummary = useMemo(
+    () => extractDigestSummary(dailyRequest.data, data, c),
+    [dailyRequest.data, data, c],
+  );
 
-  const complianceIssuesCount = useMemo(() => {
-    return vehicles.filter((v) => Array.isArray(v.missingDocTypes) && v.missingDocTypes.length > 0).length;
-  }, [vehicles]);
+  const cards = request.data || [];
+  const visibleCards = showAllCards ? cards : cards.slice(0, 3);
+  const approvalsPending = approvalsReq.data ?? data?.summary?.pendingReviews ?? 0;
+  const fuelToCheckCount = digestSummary.flaggedFuelCount;
 
-  const recentAlerts = useMemo(() => {
-    const list = data?.alertFeed?.items || data?.alerts || [];
-    return list.slice(0, 3);
-  }, [data?.alertFeed?.items, data?.alerts]);
-
-  // Act rate metrics
-  const actRateData = actRateReq.data;
-  const totalActed = (actRateData?.types || []).reduce((acc, t) => acc + (t.acted || 0), 0);
-  const totalDecided = (actRateData?.types || []).reduce((acc, t) => acc + ((t.acted || 0) + (t.dismissed || 0)), 0);
-  const overallRate = totalDecided > 0 ? Math.round((totalActed / totalDecided) * 100) : null;
-
-  // Cards data
-  const rawCards = request.data || [];
-  const filteredCards = useMemo(() => {
-    return rawCards.filter((card) => {
-      if (filter === 'urgent') return (card.score?.severity || 0) >= 2 || (card.priority || 0) > 50;
-      if (filter === 'moving') return card.driverSide?.moving === true;
-      if (filter === 'stopped') return card.driverSide?.moving === false;
-      return true;
-    });
-  }, [rawCards, filter]);
-
-  // M01 rule: top 3 cards expanded, rest collapsed
-  const topCards = filteredCards.slice(0, 3);
-  const remainingCards = filteredCards.slice(3);
-
-  // M03: Card actions
-  const handleMarkHandled = async (card) => {
-    setActionInProgress((prev) => ({ ...prev, [card.id]: 'handling' }));
+  const formattedDate = useMemo(() => {
     try {
-      await service.managerCardOutcome(card.id, { outcome: 'HANDLED', note: 'Marked resolved by manager' }, branch);
-      await request.reload();
-    } catch (err) {
-      Alert.alert('Error', err.message || 'Could not mark card handled.');
-    } finally {
-      setActionInProgress((prev) => ({ ...prev, [card.id]: null }));
+      return new Date().toLocaleDateString('en-IN', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+      });
+    } catch {
+      return reportDate;
     }
-  };
-
-  const handleSnooze = async (card, minutes) => {
-    setSnoozeModalCard(null);
-    setActionInProgress((prev) => ({ ...prev, [card.id]: 'snoozing' }));
-    try {
-      const until = new Date(Date.now() + minutes * 60 * 1000).toISOString();
-      await service.snoozeManagerCard(card.id, { until }, branch);
-      await request.reload();
-    } catch (err) {
-      Alert.alert('Error', err.message || 'Could not snooze card.');
-    } finally {
-      setActionInProgress((prev) => ({ ...prev, [card.id]: null }));
-    }
-  };
-
-  const handleEscalate = async (card) => {
-    setActionInProgress((prev) => ({ ...prev, [card.id]: 'escalating' }));
-    try {
-      await service.managerCardOutcome(card.id, { outcome: 'ESCALATED', note: 'Escalated to owner by manager' }, branch);
-      await request.reload();
-    } catch (err) {
-      Alert.alert('Error', err.message || 'Could not escalate card.');
-    } finally {
-      setActionInProgress((prev) => ({ ...prev, [card.id]: null }));
-    }
-  };
-
-  const handleCall = (card) => {
-    const isMoving = card.driverSide?.moving;
-    const speed = card.driverSide?.speedKmph;
-    if (isMoving && speed && speed > 10) {
-      setSafetyCallCard(card);
-    } else {
-      executeCall(card);
-    }
-  };
+  }, [reportDate]);
 
   const executeCall = (card) => {
     setSafetyCallCard(null);
     const phone =
-      card.driverSide?.crew?.[0]?.phone ||
-      card.subject?.phone ||
-      card.driverSide?.phone ||
+      card?.driverSide?.crew?.[0]?.phone ||
+      card?.subject?.phone ||
+      card?.driverSide?.phone ||
       '';
     if (phone) {
       Linking.openURL(`tel:${phone}`).catch(() => {
@@ -285,628 +299,404 @@ export function ManagerActionHome({ navigation }) {
     }
   };
 
-  const handleMessage = (card) => {
-    if (card.actions?.messageConversationId) {
-      navigation.navigate('Conversation', { id: card.actions.messageConversationId });
-    } else {
-      navigation.navigate('Messages');
+  const handleCardQuickAction = (card) => {
+    const act = cardPrimaryAction(card, c);
+    if (act.kind === 'approvals') {
+      navigation.navigate('Manager approvals');
+      return;
     }
+    if (act.kind === 'fuel') {
+      navigation.navigate('Fuel logs', {
+        plate: card.subject?.plate,
+        statusFilter: 'FLAGGED',
+      });
+      return;
+    }
+    if (act.kind === 'papers') {
+      navigation.navigate('Fleet documents', {
+        vehicleId: card.subject?.vehicleId,
+        plate: card.subject?.plate,
+      });
+      return;
+    }
+    if (act.kind === 'call') {
+      const isMoving = card.driverSide?.moving;
+      const speed = card.driverSide?.speedKmph;
+      if (isMoving && speed && speed > 10) {
+        setSafetyCallCard(card);
+      } else {
+        executeCall(card);
+      }
+      return;
+    }
+    navigation.navigate('Manager action detail', { actionId: card.id });
   };
 
   return (
-    <View style={s.container}>
-      {/* Top Header */}
-      <FleetTopBar
-        insets={insets}
-        userName={userName}
-        userRole={userRole}
+    <View style={s.screen}>
+      <AppTopBar
+        branchName={currentBranchName}
+        canSwitchBranch={canSwitchBranch}
+        onPressBranch={() => setBranchSheetOpen(true)}
       />
 
       <ScrollView
-        contentContainerStyle={[s.scrollContent, { paddingBottom: insets.bottom + 80 }]}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />}
+        contentContainerStyle={[
+          s.scrollBody,
+          { paddingBottom: TAB_BAR_CLEARANCE + insets.bottom },
+        ]}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[R.blue]} />
+        }
         showsVerticalScrollIndicator={false}
       >
-        {/* Fleet Pulse KPI Bar */}
-        <FleetPulseSection
-          title={c('fleetPulse')}
-          branchName={currentBranchName}
-          onOpenBranch={canSwitchBranch ? () => setBranchSheetOpen(true) : undefined}
-          branchLabel={c('branchFilter')}
-          movingCount={movingVehicles}
-          idlingCount={idlingVehicles}
-          stoppedCount={stoppedVehicles}
-          offlineCount={offlineVehicles}
-          onDutyCount={driversOnDuty}
-          navigation={navigation}
-          labels={{
-            moving: c('moving'),
-            idling: c('idling'),
-            stopped: c('stopped'),
-            offline: c('offline'),
-            onDuty: c('onDuty'),
-          }}
-        />
-
-        {/* Fleet Today Highlights Bar */}
-        <FleetTodayHighlights
-          totalDistanceToday={totalDistanceToday}
-          onRoadCount={movingVehicles + idlingVehicles}
-          totalVehiclesCount={vehicles.length}
-          exceptionsCount={(data?.alertFeed?.unacknowledgedCount || 0) + lowFuelVehicles.length}
-          hasAlertsOrLowFuel={lowFuelVehicles.length > 0 || (data?.alertFeed?.unacknowledgedCount || 0) > 0}
-        />
-
-        {/* Act-Rate Performance Tile (M17) */}
-        {overallRate !== null && (
-          <View style={s.actRateCard}>
-            <View style={s.actRateLeft}>
-              <View style={s.actRateIconWrap}>
-                <Ionicons name="flash" size={16} color={colors.white} />
-              </View>
-              <View>
-                <AppText variant="small" weight="bold" color={colors.white}>
-                  {overallRate}% {c('actRateLabel')}
-                </AppText>
-                <AppText variant="caption" color="rgba(255,255,255,0.75)">
-                  {totalActed} of {totalDecided} action cards resolved
-                </AppText>
-              </View>
-            </View>
-            <View style={s.actRateBadge}>
-              <AppText variant="caption" weight="extrabold" color={colors.white}>
-                30D METRIC
-              </AppText>
-            </View>
-          </View>
-        )}
-
-        {/* Aaj ka hisab - Daily Report Section */}
-        <View style={s.hisabSection}>
-          <View style={s.hisabHeaderRow}>
-            <AppText variant="h3" weight="extrabold" color={colors.text}>
-              Aaj ka hisab
+        {fleetLoading && !data ? (
+          <HomeSkeleton />
+        ) : (
+          <>
+        {/* Solid Royal Blue Hero Summary Card -> Today's Report (R01) */}
+        <Pressable
+          onPress={() => navigation.navigate('Owner report', { date: reportDate })}
+          accessibilityRole="button"
+          accessibilityLabel="Today so far, open today's report"
+          style={({ pressed }) => [s.heroCard, pressed && { opacity: 0.94 }]}
+        >
+          <View style={s.heroTopRow}>
+            <AppText variant="small" weight="bold" color={R.blueOnLight}>
+              {c('todaySoFar') || 'Today so far'} · {formattedDate}
             </AppText>
-            {/* Managers get the same report the owner reads, scoped by the server to their branch. */}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => navigation.navigate('Owner report', { date: reportDate })}
-              hitSlop={8}
-            >
-              <AppText variant="small" weight="bold" color={colors.primary}>
-                {c('fullDailyReport')}
-              </AppText>
-            </Pressable>
+            <Ionicons name="chevron-forward" size={16} color={R.blueOnLight} />
           </View>
 
-          <DateSelector date={reportDate} onChange={setReportDate} />
-
-          {dailyRequest.error ? (
-            <Pressable accessibilityRole="button" onPress={dailyRequest.reload} hitSlop={6}>
-              <AppText variant="caption" color={colors.error}>
-                {c('dailyReportFailed')}
+          <View style={s.heroKpiGrid}>
+            <View style={s.heroKpiCell}>
+              <AppText variant="h1" weight="extrabold" color="#FFFFFF" style={s.heroBigNum} numberOfLines={1}>
+                {digestSummary.tripsCount ?? '—'}
               </AppText>
-            </Pressable>
-          ) : null}
-
-          {dailyRequest.loading && !dailyRequest.data ? (
-            <View style={s.hisabGrid}>
-              {[0, 1, 2, 3].map((i) => (
-                <View key={i} style={[s.skeletonHighlight, { height: 100 }]} />
-              ))}
+              <AppText variant="small" color={R.blueSoft}>
+                {digestSummary.labels.trips}
+              </AppText>
             </View>
+
+            <View style={[s.heroKpiCell, s.heroKpiDivided]}>
+              <AppText variant="h1" weight="extrabold" color="#FFFFFF" style={s.heroBigNum} numberOfLines={1}>
+                {digestSummary.loadedKm ?? '—'}
+                {digestSummary.loadedKm != null ? (
+                  <AppText variant="body" weight="extrabold" color="#FFFFFF"> km</AppText>
+                ) : null}
+              </AppText>
+              <AppText variant="small" color={R.blueSoft}>
+                {digestSummary.labels.loaded}
+              </AppText>
+            </View>
+
+            <View style={[s.heroKpiCell, s.heroKpiDivided]}>
+              <AppText variant="h1" weight="extrabold" color="#FFFFFF" style={s.heroBigNum} numberOfLines={1}>
+                {movingCount}
+                <AppText variant="body" weight="extrabold" color={R.blueSoft}>
+                  {` / ${vehicles.length}`}
+                </AppText>
+              </AppText>
+              <AppText variant="small" color={R.blueSoft} numberOfLines={1}>
+                {digestSummary.labels.moving}
+              </AppText>
+            </View>
+          </View>
+
+          <View style={s.heroSubGrid}>
+            <View style={s.heroSubCell}>
+              <AppText variant="caption" weight="semibold" color={R.blueOnLight}>
+                Refuels
+              </AppText>
+              <AppText variant="body" weight="extrabold" color="#FFFFFF" style={s.heroSubVal} numberOfLines={1}>
+                {formatInr(digestSummary.dieselInr)}
+              </AppText>
+              <AppText variant="caption" color={R.blueSoft} numberOfLines={1}>
+                {digestSummary.refuelFills != null || digestSummary.dieselLitres != null
+                  ? `${digestSummary.refuelFills ?? '—'} fills · ${digestSummary.dieselLitres ?? '—'} L`
+                  : 'Diesel billed today'}
+              </AppText>
+            </View>
+
+            <View style={[s.heroSubCell, s.heroKpiDivided]}>
+              <View style={s.heroLossHead}>
+                <View style={s.heroRedDot} />
+                <AppText variant="caption" weight="semibold" color={R.blueOnLight}>
+                  Fuel loss
+                </AppText>
+              </View>
+              <AppText variant="body" weight="extrabold" color="#FFFFFF" style={s.heroSubVal} numberOfLines={1}>
+                {digestSummary.lossInr != null
+                  ? formatInr(digestSummary.lossInr)
+                  : digestSummary.flaggedFuelCount > 0
+                    ? `${digestSummary.flaggedFuelCount} flagged`
+                    : '₹0'}
+              </AppText>
+              <AppText variant="caption" color={R.blueSoft} numberOfLines={1}>
+                {digestSummary.lossLitres != null
+                  ? `${Math.round(digestSummary.lossLitres)} L · ${digestSummary.flaggedFuelCount || 1} truck`
+                  : `${digestSummary.flaggedFuelCount} to check`}
+              </AppText>
+            </View>
+
+            <View style={[s.heroSubCell, s.heroKpiDivided]}>
+              <AppText variant="caption" weight="semibold" color={R.blueOnLight}>
+                Idling
+              </AppText>
+              <AppText variant="body" weight="extrabold" color="#FFFFFF" style={s.heroSubVal} numberOfLines={1}>
+                {digestSummary.idlingInr != null
+                  ? formatInr(digestSummary.idlingInr)
+                  : `${digestSummary.idlingTrucksCount} trucks`}
+              </AppText>
+              <AppText variant="caption" color={R.blueSoft} numberOfLines={1}>
+                {digestSummary.idlingMinutes != null
+                  ? `${Math.floor(digestSummary.idlingMinutes / 60)} h ${Math.round(digestSummary.idlingMinutes % 60)} m`
+                  : 'Tap for report'}
+              </AppText>
+            </View>
+          </View>
+        </Pressable>
+
+        {/* Needs You Now Section (R01) */}
+        <View style={s.needsSection}>
+          <View style={s.needsHeader}>
+            <AppText variant="h2" weight="extrabold" color={R.ink} style={s.needsHeading}>
+              {c('needsYouNow') || 'Needs you now'}
+            </AppText>
+            {cards.length > 0 ? (
+              <Pressable
+                onPress={() => {
+                  if (cards.length > 3) {
+                    setShowAllCards((v) => !v);
+                  } else {
+                    navigation.navigate('Alerts');
+                  }
+                }}
+                accessibilityRole="button"
+                style={s.allLinkBtn}
+              >
+                <AppText variant="small" weight="bold" color={R.blue}>
+                  {cards.length > 3 && showAllCards ? c('showLess') : `All ${cards.length}`}
+                </AppText>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {(request.loading && !request.data) || (fleetLoading && !data) ? (
+            <CardListSkeleton count={3} />
+          ) : request.error ? (
+            <View style={s.errorBox}>
+              <Ionicons name="alert-circle-outline" size={24} color={R.red} />
+              <AppText variant="small" weight="semibold" color={R.redInk} style={{ flex: 1 }}>
+                {request.error}
+              </AppText>
+              <Pressable onPress={() => request.reload()} style={s.retryBtn}>
+                <AppText variant="caption" weight="bold" color={R.blue}>
+                  Retry
+                </AppText>
+              </Pressable>
+            </View>
+          ) : cards.length === 0 ? (
+            !fleetLoading && data && (vehicles.length === 0 || (data?.drivers || []).length === 0) ? (
+              <OnboardingEmptyCard
+                navigation={navigation}
+                missingTrucks={vehicles.length === 0}
+                missingDrivers={(data?.drivers || []).length === 0}
+                showQuickFuel
+              />
+            ) : (
+              <View style={{ gap: 10 }}>
+                <View style={s.clearCard}>
+                  <View style={s.clearIcon}>
+                    <Ionicons name="checkmark-circle" size={26} color={R.green} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <AppText variant="body" weight="extrabold" color={R.ink}>
+                      {c('allClear')}
+                    </AppText>
+                    <AppText variant="small" color={R.muted}>
+                      {c('allClearDesc')}
+                    </AppText>
+                  </View>
+                </View>
+                <QuickEmptyActions navigation={navigation} />
+              </View>
+            )
           ) : (
-            <View style={s.hisabGrid}>
-              {dailyHighlights.map((tile) => (
-                <Highlight
-                  key={tile.key}
-                  label={tile.label}
-                  icon={tile.icon}
-                  unit={tile.unit}
-                  caption={tile.caption}
-                  value={tile.value}
-                  onPress={() => handleHighlightPress(tile)}
-                />
-              ))}
+            <View style={s.cardsStack}>
+              {visibleCards.map((card, index) => {
+                const urgent = isUrgentCard(card);
+                const act = cardPrimaryAction(card, c);
+                return (
+                  <View key={card.id || index} style={s.actionCard}>
+                    <View
+                      style={[
+                        s.statusDot,
+                        { backgroundColor: urgent ? R.red : R.amber },
+                      ]}
+                    />
+                    <Pressable
+                      onPress={() => navigation.navigate('Manager action detail', { actionId: card.id })}
+                      style={s.actionCardBody}
+                    >
+                      <AppText variant="body" weight="bold" color={R.ink} numberOfLines={2} style={s.actionTitle}>
+                        {card.fact || c('unknown')}
+                      </AppText>
+                      <AppText variant="small" color={R.muted} numberOfLines={1}>
+                        {[
+                          card.subject?.plate || card.subject?.label,
+                          card.subject?.driverName,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || formatRelativeTime(card.openedAt)}
+                      </AppText>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleCardQuickAction(card)}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [s.cardCtaBtn, pressed && { opacity: 0.88 }]}
+                    >
+                      <AppText variant="small" weight="bold" color="#FFFFFF">
+                        {act.label}
+                      </AppText>
+                    </Pressable>
+                  </View>
+                );
+              })}
             </View>
           )}
         </View>
 
-        {/* Action Cards Header & Filters */}
-        <View style={s.sectionHeaderRow}>
-          <View style={s.sectionTitleWrap}>
-            <AppText variant="h3" weight="extrabold">
-              {c('topActions')}
-            </AppText>
-            <View style={s.countBadge}>
-              <AppText variant="caption" weight="bold" color={colors.white}>
-                {filteredCards.length}
-              </AppText>
-            </View>
-          </View>
-        </View>
-
-        {/* Filter Chips */}
-        <View style={s.filterRow}>
-          {[
-            { id: 'all', label: c('filterAll') },
-            { id: 'urgent', label: c('filterUrgent') },
-            { id: 'moving', label: c('filterMoving') },
-            { id: 'stopped', label: c('filterStopped') },
-          ].map((item) => {
-            const active = filter === item.id;
-            return (
-              <Pressable
-                key={item.id}
-                onPress={() => setFilter(item.id)}
-                style={[s.filterChip, active ? s.filterChipActive : s.filterChipInactive]}
-              >
-                <AppText
-                  variant="caption"
-                  weight={active ? 'bold' : 'semibold'}
-                  color={active ? colors.white : colors.textMuted}
-                >
-                  {item.label}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* Skeleton loading state */}
-        {request.loading && !request.data ? (
-          <SkeletonCard count={3} />
-        ) : request.error ? (
-          <Card style={s.errorCard}>
-            <Ionicons name="alert-circle-outline" size={28} color={colors.error} />
-            <AppText weight="bold" color={colors.error}>
-              {request.error}
-            </AppText>
-            <ActionButton label="Retry" tone="secondary" onPress={() => request.reload()} />
-          </Card>
-        ) : filteredCards.length === 0 ? (
-          /* Operational All Clear State */
-          <View style={s.allClearContainer}>
-            <View style={s.allClearIconCircle}>
-              <Ionicons name="shield-checkmark" size={38} color={colors.success} />
-            </View>
-            <AppText variant="h3" weight="extrabold" center color={colors.text}>
-              {c('allClear')}
-            </AppText>
-            <AppText variant="body" muted center style={s.allClearText}>
-              {c('allClearDesc')}
-            </AppText>
-          </View>
-        ) : (
-          /* Cards List */
-          <View style={s.cardsStack}>
-            {/* Top 3 Expanded Cards */}
-            {topCards.map((card, idx) => (
-              <RenderExpandedCard
-                key={card.id || idx}
-                card={card}
-                c={c}
-                navigation={navigation}
-                onCall={handleCall}
-                onMessage={handleMessage}
-                onMarkHandled={handleMarkHandled}
-                onSnooze={(c) => setSnoozeModalCard(c)}
-                onEscalate={handleEscalate}
-                actionLoading={actionInProgress[card.id]}
-              />
-            ))}
-
-            {/* Cards 4+ Collapsed Accordion */}
-            {remainingCards.length > 0 && (
-              <View style={s.remainingSection}>
-                <Pressable
-                  style={s.toggleAccordionBtn}
-                  onPress={() => setShowAllCards((prev) => !prev)}
-                  accessibilityRole="button"
-                >
-                  <View style={s.toggleLeft}>
-                    <Ionicons
-                      name={showAllCards ? 'chevron-up-circle' : 'chevron-down-circle'}
-                      size={20}
-                      color={colors.primary}
-                    />
-                    <AppText weight="bold" color={colors.primaryDeep}>
-                      {showAllCards
-                        ? c('showLess')
-                        : c('showMore').replace('{count}', String(remainingCards.length))}
-                    </AppText>
-                  </View>
-                  <View style={s.remainingPill}>
-                    <AppText variant="caption" weight="bold" color={colors.primaryDeep}>
-                      +{remainingCards.length}
-                    </AppText>
-                  </View>
-                </Pressable>
-
-                {showAllCards ? (
-                  remainingCards.map((card, idx) => (
-                    <RenderExpandedCard
-                      key={card.id || `rem-${idx}`}
-                      card={card}
-                      c={c}
-                      navigation={navigation}
-                      onCall={handleCall}
-                      onMessage={handleMessage}
-                      onMarkHandled={handleMarkHandled}
-                      onSnooze={(c) => setSnoozeModalCard(c)}
-                      onEscalate={handleEscalate}
-                      actionLoading={actionInProgress[card.id]}
-                    />
-                  ))
-                ) : (
-                  /* Compact teaser preview for collapsed items */
-                  <View style={s.collapsedTeasers}>
-                    {remainingCards.map((card) => (
-                      <Pressable
-                        key={card.id}
-                        style={s.teaserRow}
-                        onPress={() => navigation.navigate('Manager action detail', { actionId: card.id })}
-                      >
-                        <View style={s.teaserLeft}>
-                          <AppText weight="bold" numberOfLines={1} style={s.teaserFact}>
-                            {card.fact || c('unknown')}
-                          </AppText>
-                          <AppText variant="caption" muted numberOfLines={1}>
-                            {card.subject?.plate || card.subject?.label || 'Truck'} ·{' '}
-                            {card.subject?.driverName || 'Driver'}
-                          </AppText>
-                        </View>
-                        <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
+        {/* 2x2 Quick Operational Grid: Approvals / Trips / Fuel / Papers (R01) */}
+        <View style={s.toolkitGrid}>
+          <View style={s.toolkitRow}>
+            <Pressable
+              onPress={() => navigation.navigate('Manager approvals')}
+              accessibilityRole="button"
+              style={({ pressed }) => [s.toolkitTile, pressed && { opacity: 0.88 }]}
+            >
+              <View style={s.toolkitIconBox}>
+                <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke={R.blue} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M7 3h7l5 5v13H7z" />
+                  <Path d="M14 3v5h5" />
+                  <Path d="M10 14l2 2 4-4" />
+                </Svg>
               </View>
-            )}
+              <View style={s.toolkitText}>
+                <AppText variant="h3" weight="bold" color={R.ink} numberOfLines={1}>
+                  Approvals
+                </AppText>
+                <AppText
+                  variant="body"
+                  weight="semibold"
+                  color={approvalsPending > 0 ? R.amberInk : R.muted}
+                  numberOfLines={1}
+                >
+                  {approvalsPending} waiting
+                </AppText>
+              </View>
+            </Pressable>
+
+            <Pressable
+              onPress={() => navigation.navigate('Fleet trips')}
+              accessibilityRole="button"
+              style={({ pressed }) => [s.toolkitTile, pressed && { opacity: 0.88 }]}
+            >
+              <View style={s.toolkitIconBox}>
+                <Ionicons name="git-branch-outline" size={28} color={R.blue} />
+              </View>
+              <View style={s.toolkitText}>
+                <AppText variant="h3" weight="bold" color={R.ink} numberOfLines={1}>
+                  Trips
+                </AppText>
+                <AppText variant="body" weight="semibold" color={R.muted} numberOfLines={1}>
+                  {activeTripsCount} on the road
+                </AppText>
+              </View>
+            </Pressable>
           </View>
-        )}
 
-        {/* Quick Operational Launchpad */}
-        <OperationalHubSection navigation={navigation} />
+          <View style={s.toolkitRow}>
+            <Pressable
+              onPress={() => navigation.navigate('Fuel logs')}
+              accessibilityRole="button"
+              style={({ pressed }) => [s.toolkitTile, pressed && { opacity: 0.88 }]}
+            >
+              <View style={s.toolkitIconBox}>
+                <Ionicons name="speedometer-outline" size={28} color={R.blue} />
+              </View>
+              <View style={s.toolkitText}>
+                <AppText variant="h3" weight="bold" color={R.ink} numberOfLines={1}>
+                  Fuel
+                </AppText>
+                <AppText
+                  variant="body"
+                  weight="semibold"
+                  color={fuelToCheckCount > 0 ? R.redInk : R.muted}
+                  numberOfLines={1}
+                >
+                  {fuelToCheckCount > 0 ? `${fuelToCheckCount} to check` : 'All checked'}
+                </AppText>
+              </View>
+            </Pressable>
 
-        {/* Recent Critical Alerts Ticker */}
-        <RecentExceptionsSection
-          alerts={recentAlerts}
-          unacknowledgedCount={data?.alertFeed?.unacknowledgedCount || recentAlerts.length}
-          navigation={navigation}
-        />
-
-        {/* Compliance Warning Banner */}
-        {complianceIssuesCount > 0 && (
-          <Pressable
-            style={s.complianceBanner}
-            onPress={() => navigation.navigate('Fleet documents', { kind: 'documents' })}
-            accessibilityRole="button"
-          >
-            <View style={s.complianceBannerIconWrap}>
-              <Ionicons name="alert-circle" size={22} color="#D97706" />
-            </View>
-            <View style={s.complianceBannerContent}>
-              <AppText variant="small" weight="extrabold" color="#92400E">
-                {complianceIssuesCount} {complianceIssuesCount === 1 ? 'Truck has' : 'Trucks have'} Expired Documents
-              </AppText>
-              <AppText variant="caption" color="#B45309">
-                National Permit, Fitness or Insurance renewal required
-              </AppText>
-            </View>
-            <View style={s.complianceBannerAction}>
-              <AppText variant="caption" weight="bold" color="#92400E">
-                Review →
-              </AppText>
-            </View>
-          </Pressable>
+            <Pressable
+              onPress={() => navigation.navigate('Fleet documents', { kind: 'documents' })}
+              accessibilityRole="button"
+              style={({ pressed }) => [s.toolkitTile, pressed && { opacity: 0.88 }]}
+            >
+              <View style={s.toolkitIconBox}>
+                <Ionicons name="document-text-outline" size={28} color={R.blue} />
+              </View>
+              <View style={s.toolkitText}>
+                <AppText variant="h3" weight="bold" color={R.ink} numberOfLines={1}>
+                  Papers
+                </AppText>
+                <AppText
+                  variant="body"
+                  weight="semibold"
+                  color={complianceIssuesCount > 0 ? R.redInk : R.greenInk}
+                  numberOfLines={1}
+                >
+                  {complianceIssuesCount > 0 ? `${complianceIssuesCount} to fix` : 'All OK'}
+                </AppText>
+              </View>
+            </Pressable>
+          </View>
+        </View>
+          </>
         )}
       </ScrollView>
 
-      {/* Branch Selector BottomSheet */}
-      <BottomSheet visible={canSwitchBranch && branchSheetOpen} onClose={() => setBranchSheetOpen(false)}>
-        <AppText variant="h3" weight="extrabold" style={s.sheetTitle}>
-          {c('branchFilter')}
-        </AppText>
-        <ScrollView style={s.branchList}>
-          {branches.map((b) => {
-            const isSelected = b.id === branchId;
-            return (
-              <Pressable
-                key={b.id}
-                style={[s.branchOption, isSelected && s.branchOptionSelected]}
-                onPress={() => {
-                  const switchFn = setBranchId || selectBranch;
-                  if (switchFn) switchFn(b.id);
-                  setBranchSheetOpen(false);
-                }}
-              >
-                <Ionicons
-                  name={isSelected ? 'checkmark-circle' : 'business-outline'}
-                  size={20}
-                  color={isSelected ? colors.primary : colors.textMuted}
-                />
-                <AppText weight={isSelected ? 'bold' : 'normal'} color={isSelected ? colors.primary : colors.text}>
-                  {b.name || (b.id === 'all' ? c('allBranches') : b.id)}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </BottomSheet>
+      <BranchPickerSheet
+        visible={canSwitchBranch && branchSheetOpen}
+        branches={branches}
+        selectedBranchId={branchId}
+        onSelect={(id) => (setBranchId || selectBranch)?.(id)}
+        onClose={() => setBranchSheetOpen(false)}
+        title={c('branchFilter')}
+        allLabel={c('allBranches')}
+      />
 
-      {/* Snooze Options BottomSheet */}
-      <BottomSheet visible={!!snoozeModalCard} onClose={() => setSnoozeModalCard(null)}>
-        <AppText variant="h3" weight="extrabold" style={s.sheetTitle}>
-          {c('snoozeCard')}
-        </AppText>
-        <AppText variant="caption" muted>
-          Temporarily hide this card until the timer elapses.
-        </AppText>
-        <View style={s.snoozeOptions}>
-          <Pressable style={s.snoozeRow} onPress={() => handleSnooze(snoozeModalCard, 30)}>
-            <Ionicons name="time-outline" size={20} color={colors.primary} />
-            <AppText weight="bold">{c('snooze30m')}</AppText>
-          </Pressable>
-          <Pressable style={s.snoozeRow} onPress={() => handleSnooze(snoozeModalCard, 120)}>
-            <Ionicons name="time-outline" size={20} color={colors.primary} />
-            <AppText weight="bold">{c('snooze2h')}</AppText>
-          </Pressable>
-          <Pressable style={s.snoozeRow} onPress={() => handleSnooze(snoozeModalCard, 960)}>
-            <Ionicons name="calendar-outline" size={20} color={colors.primary} />
-            <AppText weight="bold">{c('snoozeTomorrow')}</AppText>
-          </Pressable>
-        </View>
-      </BottomSheet>
-
-      {/* Moving Safety Confirmation Modal */}
-      <Modal
+      <DrivingSafetySheet
         visible={!!safetyCallCard}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSafetyCallCard(null)}
-      >
-        <View style={s.modalScrim}>
-          <View style={s.modalCard}>
-            <View style={s.modalWarningIcon}>
-              <Ionicons name="warning" size={32} color={colors.warning} />
-            </View>
-            <AppText variant="h3" weight="extrabold" center>
-              Driver is in Motion
-            </AppText>
-            <AppText variant="body" muted center style={s.modalText}>
-              {c('movingSafetyWarning').replace('{speed}', String(safetyCallCard?.driverSide?.speedKmph || 0))}
-            </AppText>
-            <View style={s.modalBtnRow}>
-              <Pressable style={s.modalCancelBtn} onPress={() => setSafetyCallCard(null)}>
-                <AppText weight="bold" color={colors.textMuted}>
-                  {c('cancel')}
-                </AppText>
-              </Pressable>
-              <Pressable style={s.modalConfirmBtn} onPress={() => executeCall(safetyCallCard)}>
-                <Ionicons name="call" size={16} color={colors.white} />
-                <AppText weight="bold" color={colors.white}>
-                  Call Anyway
-                </AppText>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        driverName={safetyCallCard?.subject?.driverName || 'Driver'}
+        speedKmph={safetyCallCard?.driverSide?.speedKmph}
+        onCallAnyway={() => executeCall(safetyCallCard)}
+        onClose={() => setSafetyCallCard(null)}
+      />
     </View>
   );
 }
 
-/** Render a single expanded action card with live telemetry & action buttons */
-function RenderExpandedCard({
-  card,
-  c,
-  navigation,
-  onCall,
-  onMessage,
-  onMarkHandled,
-  onSnooze,
-  onEscalate,
-  actionLoading,
-}) {
-  const isMoving = card.driverSide?.moving;
-  const speed = card.driverSide?.speedKmph;
-  const severity = card.score?.severity || 1;
-  const isUrgent = severity >= 2 || (card.priority || 0) > 50;
-
-  return (
-    <Card
-      style={[
-        s.cardContainer,
-        isUrgent && s.cardUrgentBorder,
-      ]}
-      onPress={() => navigation.navigate('Manager action detail', { actionId: card.id })}
-    >
-      {/* Top Meta Line: Severity Pill, Time Ago, Chevron */}
-      <View style={s.cardTopRow}>
-        <View style={s.pillGroup}>
-          <View
-            style={[
-              s.severityPill,
-              isUrgent ? s.severityUrgent : s.severityNotice,
-            ]}
-          >
-            <AppText
-              variant="caption"
-              weight="extrabold"
-              color={isUrgent ? colors.error : colors.primaryDeep}
-            >
-              {isUrgent ? 'URGENT' : 'ACTION NEEDED'}
-            </AppText>
-          </View>
-
-          {card.type ? (
-            <View style={s.typePill}>
-              <AppText variant="caption" weight="semibold" color={colors.textMuted}>
-                {card.type.replace(/_/g, ' ')}
-              </AppText>
-            </View>
-          ) : null}
-        </View>
-
-        <View style={s.cardTopRight}>
-          <AppText variant="caption" mono muted>
-            {formatRelativeTime(card.openedAt)}
-          </AppText>
-          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-        </View>
-      </View>
-
-      {/* Main Fact Statement */}
-      <AppText variant="bodyStrong" weight="extrabold" style={s.cardFactText}>
-        {card.fact || c('unknown')}
-      </AppText>
-
-      {/* Subject Line (Vehicle plate, Driver name, Site) */}
-      <View style={s.subjectRow}>
-        <View style={s.subjectBadge}>
-          <Ionicons name="car-outline" size={14} color={colors.text} />
-          <AppText variant="caption" weight="bold" color={colors.text}>
-            {card.subject?.plate || card.subject?.label || c('unknown')}
-          </AppText>
-        </View>
-
-        {card.subject?.driverName ? (
-          <View style={s.subjectBadge}>
-            <Ionicons name="person-outline" size={14} color={colors.text} />
-            <AppText variant="caption" weight="bold" color={colors.text}>
-              {card.subject.driverName}
-            </AppText>
-          </View>
-        ) : null}
-
-        {card.subject?.siteName ? (
-          <View style={s.subjectBadge}>
-            <Ionicons name="location-outline" size={14} color={colors.text} />
-            <AppText variant="caption" weight="bold" color={colors.text}>
-              {card.subject.siteName}
-            </AppText>
-          </View>
-        ) : null}
-      </View>
-
-      {/* Live Telemetry Context (Speed, Motion, At-Wheel) */}
-      <View style={s.telemetryRow}>
-        {isMoving !== null && (
-          <View style={s.telemetryItem}>
-            <View
-              style={[
-                s.miniDot,
-                { backgroundColor: isMoving ? colors.success : '#9CA3AF' },
-              ]}
-            />
-            <AppText variant="caption" weight="bold" color={isMoving ? colors.success : colors.textMuted}>
-              {isMoving ? `Moving · ${speed ? `${speed} km/h` : 'In transit'}` : 'Stationary'}
-            </AppText>
-          </View>
-        )}
-
-        {card.driverSide?.atWheel?.status && (
-          <View style={s.telemetryItem}>
-            <Ionicons name="disc-outline" size={13} color={colors.primary} />
-            <AppText variant="caption" weight="semibold" color={colors.textMuted}>
-              {card.driverSide.atWheel.status}
-            </AppText>
-          </View>
-        )}
-      </View>
-
-      {/* Safety caution notice if vehicle is moving */}
-      {isMoving && (
-        <View style={s.safetyNoticeBox}>
-          <Ionicons name="information-circle-outline" size={14} color={colors.warning} />
-          <AppText variant="caption" weight="semibold" color="#92400E" style={s.safetyNoticeText}>
-            Vehicle in motion. Phone call requires safety confirmation.
-          </AppText>
-        </View>
-      )}
-
-      {/* Driver explanation note if available */}
-      {card.driverSide?.explanation ? (
-        <View style={s.driverExplanationBox}>
-          <AppText variant="caption" weight="bold" color={colors.primaryDeep}>
-            Driver's Note:
-          </AppText>
-          <AppText variant="caption" color={colors.text}>
-            "{card.driverSide.explanation}"
-          </AppText>
-        </View>
-      ) : null}
-
-      {/* M03: Action Buttons Bar */}
-      <View style={s.actionBtnBar}>
-        {/* Call Driver */}
-        <Pressable
-          style={[s.cardActionBtn, s.callBtn]}
-          onPress={() => onCall(card)}
-          accessibilityRole="button"
-          accessibilityLabel={c('callDriver')}
-        >
-          <Ionicons name="call" size={14} color={colors.white} />
-          <AppText variant="caption" weight="bold" color={colors.white}>
-            {c('callDriver')}
-          </AppText>
-        </Pressable>
-
-        {/* Message Driver */}
-        <Pressable
-          style={[s.cardActionBtn, s.msgBtn]}
-          onPress={() => onMessage(card)}
-          accessibilityRole="button"
-          accessibilityLabel={c('messageDriver')}
-        >
-          <Ionicons name="chatbubble-ellipses" size={14} color={colors.primaryDeep} />
-          <AppText variant="caption" weight="bold" color={colors.primaryDeep}>
-            {c('messageDriver')}
-          </AppText>
-        </Pressable>
-
-        {/* Handled / Resolve */}
-        <Pressable
-          style={[s.cardActionBtn, s.handledBtn]}
-          onPress={() => onMarkHandled(card)}
-          disabled={actionLoading === 'handling'}
-          accessibilityRole="button"
-          accessibilityLabel={c('markHandled')}
-        >
-          <Ionicons name="checkmark-circle" size={14} color={colors.success} />
-          <AppText variant="caption" weight="bold" color={colors.success}>
-            {c('markHandled')}
-          </AppText>
-        </Pressable>
-
-        {/* Snooze */}
-        <Pressable
-          style={[s.iconActionBtn]}
-          onPress={() => onSnooze(card)}
-          accessibilityRole="button"
-          accessibilityLabel={c('snoozeCard')}
-        >
-          <Ionicons name="time-outline" size={16} color={colors.textMuted} />
-        </Pressable>
-
-        {/* Escalate */}
-        <Pressable
-          style={[s.iconActionBtn]}
-          onPress={() => onEscalate(card)}
-          accessibilityRole="button"
-          accessibilityLabel={c('escalateCard')}
-        >
-          <Ionicons name="arrow-up-circle-outline" size={16} color={colors.textMuted} />
-        </Pressable>
-      </View>
-    </Card>
-  );
-}
-
-/** Upgraded Action Detail (M02) */
+/**
+ * R06: Card detail screen + R17 Remind me later sheet + R16 DrivingSafetySheet
+ */
 export function ActionDetail({ navigation, route }) {
   const c = useExperienceCopy();
+  const { user } = useAuth();
+  const insets = useSafeAreaInsets();
+  const isOwner = String(user?.role || '').toUpperCase() === 'OWNER';
   const request = useCards();
   const { service, branchId, data } = useManagerData();
   const branch = branchId === 'all' ? undefined : branchId;
@@ -919,10 +709,13 @@ export function ActionDetail({ navigation, route }) {
   const [safetyCallOpen, setSafetyCallOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(null);
 
-  // Vehicle position for Map (M02)
-  const vehicle = data?.vehicles?.find(
-    (v) => v.id === card?.subject?.vehicleId || v.plate === card?.subject?.plate
+  const vehicle = (data?.vehicles || []).find(
+    (v) => v.id === card?.subject?.vehicleId || v.plate === card?.subject?.plate,
   );
+
+  const driverName = card?.subject?.driverName || card?.driverSide?.crew?.[0]?.name || 'Driver';
+  const driverFirst = firstName(driverName);
+  const urgent = isUrgentCard(card);
 
   const handleCall = () => {
     if (isMoving && speed && speed > 10) {
@@ -987,347 +780,320 @@ export function ActionDetail({ navigation, route }) {
     }
   };
 
-  // Build Incident Timeline events (M02)
   const timelineEvents = useMemo(() => {
     if (!card) return [];
     const events = [];
 
-    if (card.openedAt) {
-      events.push({
-        at: card.openedAt,
-        title: 'Action Card Triggered',
-        desc: card.threshold
-          ? `Threshold ${card.threshold.name || ''} (${card.threshold.value ?? ''} ${card.threshold.unit || ''}) exceeded.`
-          : card.fact,
-        icon: 'alert-circle',
-        color: colors.error,
-      });
-    }
-
     if (card.driverSide?.positionAt || card.driverSide?.atWheel?.at) {
       events.push({
-        at: card.driverSide?.positionAt || card.driverSide?.atWheel?.at,
-        title: 'Driver Telemetry Captured',
-        desc: `${card.driverSide?.moving ? `Moving at ${card.driverSide.speedKmph || 0} km/h` : 'Vehicle stationary'} · At-Wheel: ${card.driverSide?.atWheel?.status || 'Active'} (${card.driverSide?.atWheel?.confidence ? Math.round(card.driverSide.atWheel.confidence * 100) : 80}% conf)`,
-        icon: 'speedometer',
-        color: colors.primary,
+        id: 'telemetry',
+        time: formatShortTime(card.driverSide?.positionAt || card.driverSide?.atWheel?.at),
+        label: isMoving
+          ? `Moving at ${speed || 0} km/h`
+          : `Stopped${card.subject?.siteName ? ` at ${card.subject.siteName}` : ''}`,
+        dotColor: isMoving ? R.green : R.amber,
       });
     }
 
-    if (card.driverSide?.explanation) {
+    if (card.openedAt) {
       events.push({
-        at: card.driverSide?.positionAt || card.openedAt,
-        title: 'Driver Statement Provided',
-        desc: `"${card.driverSide.explanation}" (Source: ${card.driverSide.explanationSource || 'Driver App'})`,
-        icon: 'chatbubble-ellipses',
-        color: colors.primaryDeep,
+        id: 'opened',
+        time: formatShortTime(card.openedAt),
+        label: card.fact || 'Action triggered',
+        meta: card.threshold
+          ? `Limit: ${card.threshold.name || ''} ${card.threshold.value ?? ''} ${card.threshold.unit || ''}`.trim()
+          : undefined,
+        dotColor: urgent ? R.red : R.amber,
+        bold: true,
       });
     }
 
-    (card.actionHistory || []).forEach((act) => {
+    (card.actionHistory || []).forEach((act, idx) => {
       events.push({
-        at: act.at,
-        title: act.action === 'CALL' ? 'Manager Called Driver' : act.action === 'SNOOZE' ? 'Card Snoozed' : act.action === 'MARK_HANDLED' ? 'Marked Handled' : act.action,
-        desc: act.detail ? (typeof act.detail === 'string' ? act.detail : JSON.stringify(act.detail)) : 'Action recorded by manager',
-        icon: 'checkmark-circle',
-        color: colors.success,
+        id: `hist-${idx}`,
+        time: formatShortTime(act.at),
+        label: act.action === 'CALL'
+          ? 'Called driver'
+          : act.action === 'SNOOZE'
+            ? 'Remind me set'
+            : act.action === 'MARK_HANDLED'
+              ? 'Marked handled'
+              : act.action,
+        meta: typeof act.detail === 'string' ? act.detail : undefined,
+        dotColor: R.blue,
       });
     });
 
-    (card.outcomes || []).forEach((out) => {
+    (card.outcomes || []).forEach((out, idx) => {
       events.push({
-        at: out.at,
-        title: `Outcome: ${out.outcome}`,
-        desc: out.note || 'Outcome logged',
-        icon: 'flag',
-        color: colors.primaryDeep,
+        id: `out-${idx}`,
+        time: formatShortTime(out.at),
+        label: `Outcome: ${out.outcome}`,
+        meta: out.note || undefined,
+        dotColor: R.muted,
       });
     });
 
-    events.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
     return events;
-  }, [card]);
+  }, [card, isMoving, speed, urgent]);
+
+  const headerTitle = useMemo(() => {
+    if (!card?.type) return c('managerCards');
+    const clean = String(card.type).replace(/_/g, ' ').toLowerCase();
+    return clean.charAt(0).toUpperCase() + clean.slice(1);
+  }, [card?.type, c]);
 
   return (
-    <ExperiencePage title={c('managerCards')} navigation={navigation}>
-      <RequestState request={request} />
-      {card ? (
-        <View style={{ gap: 16 }}>
-          {/* Card Hero Summary */}
-          <Card style={{ gap: 12 }}>
-            <View style={s.cardTopRow}>
-              <View style={s.pillGroup}>
-                <View style={[s.severityPill, card.state === 'HANDLED' ? { backgroundColor: colors.validBg } : s.severityUrgent]}>
-                  <AppText variant="caption" weight="extrabold" color={card.state === 'HANDLED' ? colors.success : colors.error}>
-                    {card.state || 'OPEN'}
-                  </AppText>
-                </View>
-                {card.type ? (
-                  <View style={s.typePill}>
-                    <AppText variant="caption" weight="bold" color={colors.textMuted}>
-                      {card.type.replace(/_/g, ' ')}
-                    </AppText>
-                  </View>
-                ) : null}
-              </View>
-              <AppText variant="caption" mono muted>
-                {formatRelativeTime(card.openedAt)}
-              </AppText>
-            </View>
+    <View style={s.screen}>
+      <FlatHeader
+        title={headerTitle}
+        onBack={() => navigation.goBack()}
+        backgroundColor={R.card}
+        borderBottom
+        right={
+          card ? (
+            <TonePill
+              tone={card.state === 'HANDLED' ? 'ok' : urgent ? 'bad' : 'warn'}
+              label={card.state === 'HANDLED' ? 'Handled' : urgent ? 'Urgent' : 'Needs check'}
+            />
+          ) : null
+        }
+      />
 
-            <AppText variant="h3" weight="extrabold" style={{ fontSize: 17, lineHeight: 24 }}>
-              {card.fact || c('unknown')}
-            </AppText>
-
-            <View style={s.subjectRow}>
-              <View style={s.subjectBadge}>
-                <Ionicons name="car-outline" size={14} color={colors.text} />
-                <AppText weight="bold">{card.subject?.plate || c('unknown')}</AppText>
-              </View>
-              {card.subject?.driverName ? (
-                <View style={s.subjectBadge}>
-                  <Ionicons name="person-outline" size={14} color={colors.text} />
-                  <AppText weight="bold">{card.subject.driverName}</AppText>
-                </View>
-              ) : null}
-              {card.subject?.siteName ? (
-                <View style={s.subjectBadge}>
-                  <Ionicons name="location-outline" size={14} color={colors.text} />
-                  <AppText weight="bold">{card.subject.siteName}</AppText>
-                </View>
-              ) : null}
-            </View>
-          </Card>
-
-          {/* Incident Location on Map (M02) */}
-          <View style={{ gap: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <AppText variant="h3" weight="extrabold">Incident Location</AppText>
-              <Pressable onPress={() => navigation.navigate('Fleet map')} hitSlop={8}>
-                <AppText variant="small" weight="bold" color={colors.primary}>Full Map →</AppText>
-              </Pressable>
-            </View>
-            {vehicle?.coordinates ? (
-              <View style={{ borderRadius: radius.md, overflow: 'hidden', borderWidth: 1, borderColor: colors.border }}>
-                <FleetMap vehicles={[vehicle]} />
-              </View>
-            ) : (
-              <Card style={{ gap: 6, alignItems: 'center', padding: 20 }}>
-                <Ionicons name="map-outline" size={28} color={colors.textMuted} />
-                <AppText weight="bold">Position Recorded at Incident</AppText>
-                <AppText variant="caption" muted center>
-                  {card.subject?.plate || 'Vehicle'} · {card.subject?.siteName || 'En-route on trip corridor'}
-                </AppText>
-              </Card>
-            )}
+      <ScrollView
+        contentContainerStyle={[
+          s.detailScroll,
+          { paddingBottom: Math.max(insets.bottom + 24, 32) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {request.loading && !card ? (
+          <DetailSkeleton />
+        ) : request.error && !card ? (
+          <View style={s.errorBox}>
+            <AppText color={R.redInk}>{request.error}</AppText>
+            <Pressable onPress={() => request.reload()} style={s.retryBtn}>
+              <AppText variant="small" weight="bold" color={R.blue}>Retry</AppText>
+            </Pressable>
           </View>
-
-          {/* The Driver's Side & Crew (M02) */}
-          <View style={{ gap: 8 }}>
-            <AppText variant="h3" weight="extrabold">The Driver's Side</AppText>
-            <Card style={{ gap: 12 }}>
-              <View style={s.telemetryRow}>
-                <View style={[s.miniDot, { backgroundColor: isMoving ? colors.success : '#9CA3AF' }]} />
-                <AppText variant="small" weight="bold" color={isMoving ? colors.success : colors.textMuted}>
-                  {isMoving ? `Vehicle Moving · ${speed || 0} km/h` : 'Vehicle Stationary'}
-                </AppText>
-              </View>
-
-              <View style={s.telemetryRow}>
-                <Ionicons name="disc-outline" size={14} color={colors.primary} />
-                <AppText variant="small" weight="semibold">
-                  At-Wheel: {card.driverSide?.atWheel?.status || 'Active'}{' '}
-                  {card.driverSide?.atWheel?.confidence ? `(${Math.round(card.driverSide.atWheel.confidence * 100)}% confidence)` : ''}
-                </AppText>
-              </View>
-
-              {isMoving && (
-                <View style={s.safetyNoticeBox}>
-                  <Ionicons name="warning-outline" size={16} color={colors.warning} />
-                  <AppText variant="caption" weight="semibold" color="#92400E" style={{ flex: 1 }}>
-                    Vehicle currently in motion at {speed || 0} km/h. Phone call requires driver safety verification.
-                  </AppText>
-                </View>
-              )}
-
-              {card.driverSide?.explanation ? (
-                <View style={s.driverExplanationBox}>
-                  <AppText variant="caption" weight="extrabold" color={colors.primaryDeep}>
-                    Driver's Statement:
-                  </AppText>
-                  <AppText variant="body" color={colors.text}>
-                    "{card.driverSide.explanation}"
-                  </AppText>
-                  {card.driverSide?.explanationSource ? (
-                    <AppText variant="caption" mono muted>
-                      Source: {card.driverSide.explanationSource}
-                    </AppText>
-                  ) : null}
-                </View>
-              ) : null}
-
-              {/* Crew members list */}
-              {Array.isArray(card.driverSide?.crew) && card.driverSide.crew.length > 0 && (
-                <View style={{ gap: 6, marginTop: 4 }}>
-                  <AppText variant="caption" weight="bold" color={colors.textMuted}>Assigned Crew Members:</AppText>
-                  {card.driverSide.crew.map((member, idx) => (
-                    <View key={member.driverId || idx} style={[s.subjectBadge, { justifyContent: 'space-between' }]}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Ionicons name="person" size={14} color={colors.primary} />
-                        <AppText weight="bold">{member.name || 'Crew member'}</AppText>
-                        {member.role ? <AppText variant="caption" muted>({member.role})</AppText> : null}
-                      </View>
-                      {member.atWheel && (
-                        <View style={[s.severityPill, { backgroundColor: colors.tealTint }]}>
-                          <AppText variant="caption" weight="bold" color={colors.primaryDeep}>AT WHEEL</AppText>
-                        </View>
-                      )}
-                    </View>
-                  ))}
-                </View>
-              )}
-            </Card>
-          </View>
-
-          {/* Incident Timeline (M02) */}
-          <View style={{ gap: 8 }}>
-            <AppText variant="h3" weight="extrabold">Incident Timeline</AppText>
-            <Card style={{ gap: 12 }}>
-              {timelineEvents.map((evt, idx) => (
-                <View key={idx} style={{ flexDirection: 'row', gap: 12 }}>
-                  <View style={{ alignItems: 'center', width: 24 }}>
-                    <Ionicons name={evt.icon || 'ellipse'} size={18} color={evt.color || colors.primary} />
-                    {idx < timelineEvents.length - 1 && (
-                      <View style={{ width: 2, flex: 1, backgroundColor: colors.border, marginVertical: 4 }} />
-                    )}
-                  </View>
-                  <View style={{ flex: 1, gap: 2, paddingBottom: 10 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <AppText weight="bold" style={{ fontSize: 13 }}>{evt.title}</AppText>
-                      <AppText variant="caption" mono muted>{formatRelativeTime(evt.at)}</AppText>
-                    </View>
-                    <AppText variant="caption" muted style={{ lineHeight: 18 }}>{evt.desc}</AppText>
-                  </View>
-                </View>
-              ))}
-            </Card>
-          </View>
-
-          {/* Evidence Records (M02) */}
-          <View style={{ gap: 8 }}>
-            <AppText variant="h3" weight="extrabold">{c('evidence')}</AppText>
-            {(card.evidence || []).map((item, index) => (
-              <Card key={`${item.source}:${index}`} style={{ gap: 6 }}>
-                <View style={s.pillGroup}>
-                  <AppText weight="bold">{item.source || c('unknown')}</AppText>
-                  {item.confidence !== null && (
-                    <View style={s.typePill}>
-                      <AppText variant="caption" weight="bold" color={colors.primaryDeep}>
-                        {Math.round(item.confidence * 100)}% confidence
+        ) : card ? (
+          <>
+            {/* Hero Location + Stat Card (R06) */}
+            <View style={[s.detailHeroCard, { borderColor: urgent ? R.redStroke : R.border }]}>
+              {vehicle?.coordinates ? (
+                <View style={s.detailMapWrap}>
+                  <FleetMap vehicles={[vehicle]} style={{ height: 112 }} />
+                  {card.subject?.siteName || vehicle?.location ? (
+                    <View style={s.mapLocationChip}>
+                      <AppText variant="caption" weight="bold" color={R.ink} numberOfLines={1}>
+                        {card.subject?.siteName || vehicle?.location}
                       </AppText>
                     </View>
-                  )}
+                  ) : null}
                 </View>
-                {item.detail ? <AppText muted variant="small">{item.detail}</AppText> : null}
-                {item.at ? <AppText variant="caption" mono muted>{formatRelativeTime(item.at)}</AppText> : null}
-              </Card>
-            ))}
-          </View>
-
-          {/* M03 Actions Suite */}
-          <View style={{ gap: 10, marginTop: 6, marginBottom: 20 }}>
-            <ActionButton label={c('callDriver')} onPress={handleCall} />
-            <ActionButton
-              label={c('markHandled')}
-              tone="secondary"
-              disabled={actionLoading === 'handled'}
-              onPress={handleMarkHandled}
-            />
-            <ActionButton
-              label={c('snoozeCard')}
-              tone="secondary"
-              onPress={() => setSnoozeModalOpen(true)}
-            />
-            <ActionButton
-              label={c('escalateCard')}
-              tone="secondary"
-              onPress={handleEscalate}
-            />
-
-            {card.subject?.vehicleId ? (
-              <ActionButton
-                label={c('vehicle')}
-                tone="secondary"
-                onPress={() => navigation.navigate('Vehicle detail', { id: card.subject.vehicleId })}
-              />
-            ) : null}
-
-            {card.subject?.driverId ? (
-              <ActionButton
-                label={c('driver')}
-                tone="secondary"
-                onPress={() => navigation.navigate('Driver detail', { id: card.subject.driverId })}
-              />
-            ) : null}
-
-            {card.actions?.messageConversationId ? (
-              <ActionButton
-                label={c('crewMessages')}
-                tone="secondary"
-                onPress={() => navigation.navigate('Conversation', { id: card.actions.messageConversationId })}
-              />
-            ) : null}
-          </View>
-
-          {/* Snooze Options BottomSheet */}
-          <BottomSheet visible={snoozeModalOpen} onClose={() => setSnoozeModalOpen(false)}>
-            <AppText variant="h3" weight="extrabold" style={s.sheetTitle}>
-              {c('snoozeCard')}
-            </AppText>
-            <View style={s.snoozeOptions}>
-              <Pressable style={s.snoozeRow} onPress={() => handleSnooze(30)}>
-                <Ionicons name="time-outline" size={20} color={colors.primary} />
-                <AppText weight="bold">{c('snooze30m')}</AppText>
-              </Pressable>
-              <Pressable style={s.snoozeRow} onPress={() => handleSnooze(120)}>
-                <Ionicons name="time-outline" size={20} color={colors.primary} />
-                <AppText weight="bold">{c('snooze2h')}</AppText>
-              </Pressable>
-              <Pressable style={s.snoozeRow} onPress={() => handleSnooze(960)}>
-                <Ionicons name="calendar-outline" size={20} color={colors.primary} />
-                <AppText weight="bold">{c('snoozeTomorrow')}</AppText>
-              </Pressable>
-            </View>
-          </BottomSheet>
-
-          {/* Safety Confirmation Modal */}
-          <Modal visible={safetyCallOpen} transparent animationType="fade" onRequestClose={() => setSafetyCallOpen(false)}>
-            <View style={s.modalScrim}>
-              <View style={s.modalCard}>
-                <View style={s.modalWarningIcon}>
-                  <Ionicons name="warning" size={32} color={colors.warning} />
+              ) : (
+                <View style={s.detailMapFallback}>
+                  <View style={[s.mapFallbackDot, { backgroundColor: urgent ? R.red : R.amber }]} />
+                  <View style={s.mapLocationChip}>
+                    <AppText variant="caption" weight="bold" color={R.ink} numberOfLines={1}>
+                      {card.subject?.siteName || vehicle?.location || card.subject?.plate || 'Location recorded'}
+                    </AppText>
+                  </View>
                 </View>
-                <AppText variant="h3" weight="extrabold" center>Driver is in Motion</AppText>
-                <AppText variant="body" muted center style={s.modalText}>
-                  {c('movingSafetyWarning').replace('{speed}', String(speed || 0))}
-                </AppText>
-                <View style={s.modalBtnRow}>
-                  <Pressable style={s.modalCancelBtn} onPress={() => setSafetyCallOpen(false)}>
-                    <AppText weight="bold" color={colors.textMuted}>{c('cancel')}</AppText>
-                  </Pressable>
-                  <Pressable style={s.modalConfirmBtn} onPress={executeCall}>
-                    <Ionicons name="call" size={16} color={colors.white} />
-                    <AppText weight="bold" color={colors.white}>Call Anyway</AppText>
-                  </Pressable>
+              )}
+
+              <View style={s.detailHeroStats}>
+                <View style={{ flex: 1 }}>
+                  <AppText
+                    variant="h2"
+                    weight="extrabold"
+                    color={urgent ? R.redInk : R.amberInk}
+                    style={s.detailHeroMain}
+                  >
+                    {card.threshold?.value != null
+                      ? `${card.threshold.value} ${card.threshold.unit || ''}`.trim()
+                      : card.fact}
+                  </AppText>
+                  <AppText variant="small" weight="semibold" color={R.ink} style={{ marginTop: 4 }}>
+                    {card.threshold?.value != null ? card.fact : isMoving ? `Moving · ${speed || 0} km/h` : 'Stationary'}
+                  </AppText>
                 </View>
+                {card.threshold?.baseline != null ? (
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <AppText variant="caption" color={R.muted}>Normal here</AppText>
+                    <AppText variant="small" weight="bold" color={R.ink}>
+                      {card.threshold.baseline} {card.threshold.unit || ''}
+                    </AppText>
+                  </View>
+                ) : (
+                  <AppText variant="caption" color={R.muted}>
+                    {formatRelativeTime(card.openedAt)}
+                  </AppText>
+                )}
               </View>
             </View>
-          </Modal>
-        </View>
-      ) : !request.loading && !request.error ? (
-        <AppText muted>{c('unknown')}</AppText>
-      ) : null}
-    </ExperiencePage>
+
+            {/* Driver / Truck Shortcut Row (R06) */}
+            <Pressable
+              onPress={() => {
+                if (card.subject?.vehicleId || vehicle?.id) {
+                  navigation.navigate('Vehicle detail', { id: card.subject?.vehicleId || vehicle?.id });
+                } else if (card.subject?.driverId) {
+                  navigation.navigate('Driver detail', { id: card.subject.driverId });
+                }
+              }}
+              accessibilityRole="button"
+              style={({ pressed }) => [s.entityCard, pressed && { opacity: 0.9 }]}
+            >
+              <View style={s.avatarCircle}>
+                <AppText variant="small" weight="extrabold" color={R.blue}>
+                  {getInitials(driverName)}
+                </AppText>
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <AppText variant="body" weight="bold" color={R.ink} numberOfLines={1}>
+                  {driverName}
+                </AppText>
+                <AppText variant="small" color={R.muted} numberOfLines={1}>
+                  {[card.subject?.plate || vehicle?.plate, isMoving ? 'moving' : 'stopped']
+                    .filter(Boolean)
+                    .join(' · ')}
+                </AppText>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={R.muted} />
+            </Pressable>
+
+            {/* What Happened Timeline (R06) */}
+            {timelineEvents.length > 0 ? (
+              <View style={s.whiteBlock}>
+                <SectionLabel title="WHAT HAPPENED" style={{ paddingHorizontal: 0, marginBottom: 8 }} />
+                <VerticalTimeline items={timelineEvents} />
+              </View>
+            ) : null}
+
+            {/* Driver Statement Note (R06) */}
+            {card.driverSide?.explanation ? (
+              <View style={s.chatPreviewCard}>
+                <View style={s.chatPreviewHead}>
+                  <AppText variant="small" color={R.muted}>
+                    <AppText variant="small" weight="bold" color={R.ink}>
+                      Note from {driverFirst}
+                    </AppText>
+                    {card.driverSide?.positionAt ? ` · ${formatRelativeTime(card.driverSide.positionAt)}` : ''}
+                  </AppText>
+                </View>
+                <View style={s.chatBubble}>
+                  <AppText variant="small" color={R.ink}>
+                    {card.driverSide.explanation}
+                  </AppText>
+                </View>
+              </View>
+            ) : null}
+
+            {/* Evidence list when present */}
+            {Array.isArray(card.evidence) && card.evidence.length > 0 ? (
+              <View style={s.whiteBlock}>
+                <SectionLabel title="WE CHECKED" style={{ paddingHorizontal: 0, marginBottom: 8 }} />
+                {card.evidence.map((item, idx) => (
+                  <View key={idx} style={[s.evRow, idx > 0 && s.evDivider]}>
+                    <AppText variant="small" weight="bold" color={R.ink}>
+                      {item.source || 'Telemetry'}
+                    </AppText>
+                    {item.detail ? (
+                      <AppText variant="caption" color={R.muted}>
+                        {item.detail}
+                      </AppText>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {/* Bottom Actions Suite (R06) */}
+            <View style={s.detailActionGroup}>
+              <Pressable
+                onPress={handleCall}
+                accessibilityRole="button"
+                style={({ pressed }) => [s.callBigBtn, pressed && { opacity: 0.9 }]}
+              >
+                <Ionicons name="call-outline" size={20} color="#FFFFFF" />
+                <AppText variant="body" weight="bold" color="#FFFFFF" style={{ fontSize: 16 }}>
+                  Call {driverFirst}
+                </AppText>
+              </Pressable>
+
+              <View style={s.threeTileRow}>
+                <Pressable
+                  onPress={handleMarkHandled}
+                  disabled={!!actionLoading}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [s.outcomeTile, pressed && { opacity: 0.85 }]}
+                >
+                  {actionLoading === 'handled' ? (
+                    <ActivityIndicator size="small" color={R.blue} />
+                  ) : (
+                    <Ionicons name="checkmark" size={22} color={R.blue} />
+                  )}
+                  <AppText variant="small" weight="bold" color={R.ink}>
+                    Handled
+                  </AppText>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => setSnoozeModalOpen(true)}
+                  disabled={!!actionLoading}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [s.outcomeTile, pressed && { opacity: 0.85 }]}
+                >
+                  <Ionicons name="time-outline" size={22} color={R.blue} />
+                  <AppText variant="small" weight="bold" color={R.ink}>
+                    Later
+                  </AppText>
+                </Pressable>
+
+                {!isOwner ? (
+                  <Pressable
+                    onPress={handleEscalate}
+                    disabled={!!actionLoading}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [s.outcomeTile, pressed && { opacity: 0.85 }]}
+                  >
+                    {actionLoading === 'escalate' ? (
+                      <ActivityIndicator size="small" color={R.blue} />
+                    ) : (
+                      <Ionicons name="arrow-up" size={22} color={R.blue} />
+                    )}
+                    <AppText variant="small" weight="bold" color={R.ink}>
+                      To owner
+                    </AppText>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          </>
+        ) : (
+          <View style={s.clearCard}>
+            <AppText variant="small" color={R.muted}>
+              {c('unknown')}
+            </AppText>
+          </View>
+        )}
+      </ScrollView>
+
+      <RemindMeLaterSheet
+        visible={snoozeModalOpen}
+        onConfirm={(mins) => handleSnooze(mins)}
+        onClose={() => setSnoozeModalOpen(false)}
+      />
+
+      <DrivingSafetySheet
+        visible={safetyCallOpen}
+        driverName={driverName}
+        speedKmph={speed}
+        onCallAnyway={executeCall}
+        onClose={() => setSafetyCallOpen(false)}
+      />
+    </View>
   );
 }
 
@@ -1343,719 +1109,349 @@ export function ManagerDriverDetail(props) {
       {...props}
       route={{
         ...props.route,
-        params: { ...props.route?.params, id: props.route?.params?.driverId || props.route?.params?.id },
+        params: {
+          ...props.route?.params,
+          id: props.route?.params?.driverId || props.route?.params?.id,
+        },
       }}
     />
   );
 }
 
 const s = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: R.canvas,
   },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingLeft: 8,
-    paddingRight: 14,
-    paddingBottom: 8,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  headerLeftLogo: {
-    justifyContent: 'center',
-    alignItems: 'flex-start',
-    paddingLeft: 2,
-  },
-  headerLogo: {
-    width: 88,
-    height: 46,
-  },
-  headerRightUser: {
-    flex: 1,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-    gap: 2,
-    paddingLeft: 10,
-  },
-  userNameText: {
-    fontSize: 16,
-    lineHeight: 20,
-    textAlign: 'right',
-  },
-  userRoleText: {
-    fontSize: 12,
-    lineHeight: 16,
-    textAlign: 'right',
-  },
-  branchPillPulse: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.tealTint,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: '#CCFBF1',
-  },
-  branchPillPulseText: {
-    fontSize: 11,
-    lineHeight: 15,
-    maxWidth: 150,
-  },
-  scrollContent: {
+  scrollBody: {
     padding: 16,
-    gap: 16,
-    maxWidth: 720,
+    gap: 14,
+    maxWidth: 680,
     width: '100%',
     alignSelf: 'center',
   },
-  pulseSection: {
+
+  heroCard: {
+    borderRadius: 20,
+    backgroundColor: R.blue,
+    paddingTop: 14,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
     gap: 10,
   },
-  pulseHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
-  pulseTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  liveDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: colors.success,
-  },
-  pulseCardRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    paddingVertical: 10,
-    paddingHorizontal: 2,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    ...elevation.sm,
-  },
-  pulseCol: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 2,
-    paddingHorizontal: 1,
-  },
-  pulseColTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-  },
-  pulseColLabel: {
-    fontSize: 10,
-    lineHeight: 13,
-  },
-  pulseColNumber: {
-    fontSize: 18,
-    lineHeight: 22,
-    marginTop: 3,
-  },
-  pulseDivider: {
-    width: 1,
-    height: 28,
-    backgroundColor: colors.hairline,
-  },
-  pulseScroll: {
-    gap: 10,
-    paddingVertical: 2,
-  },
-  pulseTile: {
-    backgroundColor: colors.surface,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: radius.md,
-    borderLeftWidth: 3,
-    minWidth: 100,
-    gap: 4,
-    ...elevation.sm,
-  },
-  tileDotRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  actRateCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#1E293B',
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    ...elevation.sm,
-  },
-  actRateLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  actRateIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.full,
-    backgroundColor: '#3B82F6',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actRateBadge: {
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radius.sm,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 4,
-  },
-  sectionTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  countBadge: {
-    backgroundColor: colors.primary,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: radius.full,
-  },
-  filterRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  filterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: radius.full,
-  },
-  filterChipActive: {
-    backgroundColor: colors.black,
-  },
-  filterChipInactive: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  cardsStack: {
-    gap: 14,
-  },
-  cardContainer: {
-    gap: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  cardUrgentBorder: {
-    borderColor: '#FECACA',
-    backgroundColor: '#FFFDFD',
-  },
-  cardTopRow: {
+  heroTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  pillGroup: {
+  heroKpiGrid: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    alignItems: 'flex-start',
   },
-  severityPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.full,
-  },
-  severityUrgent: {
-    backgroundColor: '#FEE2E2',
-  },
-  severityNotice: {
-    backgroundColor: colors.tealTint,
-  },
-  typePill: {
-    backgroundColor: colors.background,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.full,
-  },
-  cardTopRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  cardFactText: {
-    fontSize: 16,
-    lineHeight: 22,
-    color: colors.text,
-  },
-  subjectRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  subjectBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.background,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-  },
-  telemetryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  telemetryItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  miniDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  safetyNoticeBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-  },
-  safetyNoticeText: {
-    flex: 1,
-  },
-  driverExplanationBox: {
-    backgroundColor: colors.background,
-    padding: 10,
-    borderRadius: radius.sm,
-    gap: 2,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.primary,
-  },
-  actionBtnBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: colors.hairline,
-  },
-  cardActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.sm,
-    flex: 1,
-  },
-  callBtn: {
-    backgroundColor: colors.primary,
-  },
-  msgBtn: {
-    backgroundColor: colors.tealTint,
-    borderWidth: 1,
-    borderColor: colors.primary,
-  },
-  handledBtn: {
-    backgroundColor: colors.validBg,
-    borderWidth: 1,
-    borderColor: '#86EFAC',
-  },
-  iconActionBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.sm,
-    backgroundColor: colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  remainingSection: {
-    gap: 10,
-  },
-  toggleAccordionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    ...elevation.sm,
-  },
-  toggleLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  remainingPill: {
-    backgroundColor: colors.tealTint,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: radius.full,
-  },
-  collapsedTeasers: {
-    gap: 8,
-  },
-  teaserRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-  },
-  teaserLeft: {
-    flex: 1,
-    gap: 2,
-    marginRight: 8,
-  },
-  teaserFact: {
-    fontSize: 14,
-    color: colors.text,
-  },
-  allClearContainer: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: 24,
-    alignItems: 'center',
-    gap: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    ...elevation.sm,
-  },
-  allClearIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: colors.validBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  allClearText: {
-    maxWidth: 320,
-    lineHeight: 20,
-  },
-  shortcutsContainer: {
-    width: '100%',
-    gap: 8,
-    marginTop: 12,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  shortcutCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: colors.background,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-  },
-  shortcutContent: {
-    flex: 1,
-    gap: 2,
-  },
-  errorCard: {
-    alignItems: 'center',
-    gap: 12,
-    padding: 20,
-  },
-  sheetTitle: {
-    marginBottom: 10,
-  },
-  branchList: {
-    maxHeight: 280,
-  },
-  branchOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.hairline,
-  },
-  branchOptionSelected: {
-    backgroundColor: colors.tealTint,
-    borderRadius: radius.sm,
-    paddingHorizontal: 8,
-  },
-  snoozeOptions: {
-    gap: 10,
-    marginTop: 12,
-  },
-  snoozeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: colors.background,
-    padding: 14,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  modalScrim: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  modalCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: 22,
-    width: '100%',
-    maxWidth: 380,
-    alignItems: 'center',
-    gap: 12,
-    ...elevation.md,
-  },
-  modalWarningIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#FEF3C7',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalText: {
-    lineHeight: 20,
-  },
-  modalBtnRow: {
-    flexDirection: 'row',
-    gap: 12,
-    width: '100%',
-    marginTop: 8,
-  },
-  modalCancelBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  modalConfirmBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 6,
-    paddingVertical: 12,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.md,
-  },
-  highlightsCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    ...elevation.sm,
-  },
-  highlightItem: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    minWidth: 0,
-  },
-  highlightIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  highlightCol: {
+  heroKpiCell: {
     flex: 1,
     minWidth: 0,
   },
-  highlightLabel: {
-    fontSize: 10,
-    letterSpacing: 0.3,
+  heroKpiDivided: {
+    paddingLeft: 12,
+    borderLeftWidth: 1,
+    borderLeftColor: 'rgba(255,255,255,0.22)',
   },
-  highlightDivider: {
-    width: 1,
-    height: 30,
-    backgroundColor: colors.hairline,
-    marginHorizontal: 8,
+  heroBigNum: {
+    fontSize: 27,
+    lineHeight: 31,
   },
-  launchpadSection: {
-    gap: 10,
-    marginTop: 4,
-  },
-  launchpadHeader: {
+  heroSubGrid: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
-  launchpadGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  launchpadTile: {
-    flex: 1,
-    minWidth: '30%',
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    gap: 4,
-    ...elevation.sm,
-  },
-  tileIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  recentAlertsSection: {
-    gap: 10,
-    marginTop: 4,
-  },
-  recentAlertsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
-  inlineCenter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  recentAlertsCard: {
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    overflow: 'hidden',
-  },
-  recentAlertRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 12,
-    gap: 10,
-  },
-  recentAlertBorder: {
+    paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: colors.hairline,
+    borderTopColor: 'rgba(255,255,255,0.22)',
   },
-  recentAlertDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  recentAlertMain: {
+  heroSubCell: {
     flex: 1,
-    gap: 2,
-  },
-  recentAlertTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  complianceBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFBEB',
-    borderRadius: radius.lg,
-    padding: 12,
-    gap: 10,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-  },
-  complianceBannerIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#FEF3C7',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  complianceBannerContent: {
-    flex: 1,
+    minWidth: 0,
     gap: 1,
   },
-  complianceBannerAction: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+  heroSubVal: {
+    fontSize: 16,
+    lineHeight: 20,
   },
-  hisabSection: {
-    gap: 10,
-    marginTop: 4,
+  heroLossHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
-  hisabHeaderRow: {
+  heroRedDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: R.redHeroDot,
+  },
+
+  needsSection: {
+    gap: 8,
+  },
+  needsHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 2,
   },
-  hisabGrid: {
+  needsHeading: {
+    fontSize: 22,
+    lineHeight: 26,
+    letterSpacing: -0.3,
+  },
+  allLinkBtn: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  cardsStack: {
+    gap: 8,
+  },
+  actionCard: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 18,
+    backgroundColor: R.card,
+    borderWidth: 1,
+    borderColor: R.border,
+  },
+  statusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    flexShrink: 0,
+  },
+  actionCardBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  actionTitle: {
+    fontSize: 15,
+    lineHeight: 20,
+  },
+  cardCtaBtn: {
+    minHeight: 42,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: R.blue,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+
+  toolkitGrid: {
     gap: 12,
   },
-  skeletonHighlight: {
-    width: '48%',
-    flexGrow: 1,
-    flexBasis: '46%',
-    borderRadius: radius.md,
-    backgroundColor: colors.fog700,
+  toolkitRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  toolkitTile: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 96,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 16,
+    borderRadius: 20,
+    backgroundColor: R.card,
+    borderWidth: 1,
+    borderColor: R.border,
+  },
+  toolkitIconBox: {
+    width: 52,
+    height: 52,
+    borderRadius: 15,
+    backgroundColor: R.blueTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  toolkitText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+
+  clearCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 16,
+    borderRadius: 18,
+    backgroundColor: R.card,
+    borderWidth: 1,
+    borderColor: R.border,
+  },
+  clearIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: R.greenTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: R.redTint,
+    borderWidth: 1,
+    borderColor: R.redStroke,
+  },
+  retryBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: R.card,
+  },
+
+  detailScroll: {
+    padding: 16,
+    gap: 12,
+    maxWidth: 680,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  detailHeroCard: {
+    borderRadius: 20,
+    backgroundColor: R.card,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  detailMapWrap: {
+    height: 112,
+    position: 'relative',
+    backgroundColor: R.mapCanvas,
+  },
+  detailMapFallback: {
+    height: 92,
+    backgroundColor: R.mapCanvas,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  mapFallbackDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 4,
+    borderColor: '#FFFFFF',
+  },
+  mapLocationChip: {
+    position: 'absolute',
+    left: 10,
+    bottom: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    maxWidth: '85%',
+  },
+  detailHeroStats: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  detailHeroMain: {
+    fontSize: 28,
+    lineHeight: 32,
+  },
+  entityCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 18,
+    backgroundColor: R.card,
+    borderWidth: 1,
+    borderColor: R.border,
+  },
+  avatarCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: R.blueTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  whiteBlock: {
+    borderRadius: 18,
+    backgroundColor: R.card,
+    borderWidth: 1,
+    borderColor: R.border,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  evRow: {
+    paddingVertical: 6,
+    gap: 2,
+  },
+  evDivider: {
+    borderTopWidth: 1,
+    borderTopColor: R.border,
+  },
+  chatPreviewCard: {
+    borderRadius: 18,
+    backgroundColor: R.card,
+    borderWidth: 1,
+    borderColor: R.border,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  chatPreviewHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  chatBubble: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 18,
+    borderBottomLeftRadius: 6,
+    backgroundColor: R.canvas,
+  },
+  detailActionGroup: {
+    gap: 8,
+    marginTop: 4,
+  },
+  callBigBtn: {
+    minHeight: 54,
+    borderRadius: 16,
+    backgroundColor: R.blue,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  threeTileRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  outcomeTile: {
+    flex: 1,
+    minHeight: 64,
+    borderRadius: 14,
+    backgroundColor: R.card,
+    borderWidth: 1,
+    borderColor: R.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
   },
 });

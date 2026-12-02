@@ -9,7 +9,6 @@ import {
   ScrollView,
   TextInput,
   TouchableOpacity,
-  ActivityIndicator,
   RefreshControl,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -24,6 +23,8 @@ import { useDriverData } from "../context/DriverDataContext";
 import useOwnerRequest from "../hooks/useOwnerRequest";
 import useOwnerWrite from "../hooks/useOwnerWrite";
 import { Screen, Choice, RequestState } from "../components/FormControls";
+import { CardListSkeleton, DetailSkeleton } from "../components/SkeletonLoader";
+import { OnboardingEmptyCard } from "../components/OnboardingEmptyCard";
 
 const labels = {
   UNKNOWN: "Driving unconfirmed",
@@ -225,11 +226,8 @@ function FleetCrewOverview({ navigation }) {
         contentContainerStyle={s.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#1A56DB"]} />}
       >
-        {loading && !refreshing ? (
-          <View style={s.centerBox}>
-            <ActivityIndicator size="large" color="#1A56DB" />
-            <Text style={s.loadingText}>Loading fleet crew & driving status...</Text>
-          </View>
+        {(loading || !data) && !refreshing ? (
+          <CardListSkeleton count={4} showStats statCount={2} />
         ) : error ? (
           <View style={s.errorBox}>
             <Ionicons name="alert-circle" size={32} color="#DC2626" />
@@ -239,11 +237,19 @@ function FleetCrewOverview({ navigation }) {
             </TouchableOpacity>
           </View>
         ) : filteredVehicles.length === 0 ? (
-          <View style={s.emptyCard}>
-            <Ionicons name="swap-horizontal-outline" size={44} color="#94A3B8" />
-            <Text style={s.emptyTitle}>No Trucks Found</Text>
-            <Text style={s.emptySubtitle}>No vehicles matching the filter or search query.</Text>
-          </View>
+          vehicles.length === 0 ? (
+            <OnboardingEmptyCard
+              navigation={navigation}
+              missingTrucks
+              missingDrivers={drivers.length === 0}
+            />
+          ) : (
+            <View style={s.emptyCard}>
+              <Ionicons name="swap-horizontal-outline" size={44} color="#94A3B8" />
+              <Text style={s.emptyTitle}>No Trucks Found</Text>
+              <Text style={s.emptySubtitle}>No vehicles matching the filter or search query.</Text>
+            </View>
+          )
         ) : (
           filteredVehicles.map((v) => {
             const plate = v.plate || v.registrationNumber || "Truck";
@@ -640,7 +646,7 @@ function CrewScreen({ navigation, driver = false, vehicleId, branch, driverData 
             { paddingBottom: insets.bottom + 24 },
           ]}
         >
-          {request.loading && !data ? <AppText muted style={{ marginBottom: 12 }}>Loading crew status…</AppText> : null}
+          {request.loading && !data ? <DetailSkeleton /> : null}
           {request.error ? (
             <View style={{ marginBottom: 12 }}>
               <AppText color={colors.error}>{request.error}</AppText>

@@ -1,6 +1,6 @@
-import { Messages, Conversation, NewConversation } from './screens/OwnerCommunicationScreens';
 import { UnavailableScreen, useExperienceCopy } from './experience/ExperienceUI';
 import { ManagerActionHome, ActionDetail, DriverTimeline, ManagerLiveSurface, ManagerReviews, ManagerDriverDetail } from './experience/ManagerActions';
+import { FloatingPillTabBar } from './components/RedesignPrimitives';
 import { ManagerMoreExperience } from './experience/ExperienceHub';
 import { reviewExperienceRoutes } from './experience/routes';
 import { FleetCrewScreen } from "./screens/CrewScreens";
@@ -19,7 +19,6 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../components/ui';
-import CurvedTabBar from '../navigation/CurvedTabBar';
 import { useAuth } from '../context/AuthContext';
 import { TelematicsApiProvider } from './context/TelematicsApiContext';
 import { ManagerDataProvider, useManagerData } from './context/ManagerDataContext';
@@ -32,10 +31,10 @@ function ManagerTabs() {
   const c = useExperienceCopy();
   const { data } = useManagerData();
   const unread = data?.alertFeed?.unacknowledgedCount || 0;
-  return <Tab.Navigator tabBar={(props) => <CurvedTabBar {...props} />} screenOptions={({ route }) => ({ headerShown: false, tabBarIcon: ({ color, size }) => <Ionicons name={icons[route.name]} size={size} color={color} /> })}>
+  return <Tab.Navigator tabBar={(props) => <FloatingPillTabBar {...props} />} screenOptions={({ route }) => ({ headerShown: false, tabBarIcon: ({ color, size }) => <Ionicons name={icons[route.name]} size={size} color={color} /> })}>
     <Tab.Screen name="Home" component={ManagerActionHome} options={{ tabBarLabel: c('home') }} />
-    <Tab.Screen name="Live" component={ManagerLiveSurface} options={{ tabBarLabel: c('live') }} />
     <Tab.Screen name="Drivers" component={Operations.DriverRoster} options={{ tabBarLabel: c('drivers') }} />
+    <Tab.Screen name="Live" component={ManagerLiveSurface} options={{ tabBarLabel: c('live') }} />
     <Tab.Screen name="Alerts" component={Screens.Alerts} options={{ tabBarBadge: unread || undefined }} />
     <Tab.Screen name="More" component={ManagerMoreExperience} options={{ tabBarLabel: c('moreLabel') }} />
   </Tab.Navigator>;
@@ -48,9 +47,6 @@ export default function ManagerNavigator() {
     {Object.entries(reviewExperienceRoutes).map(([name, component]) => <Stack.Screen key={name} name={name} component={component} />)}
     <Stack.Screen name="Manager action detail" component={ActionDetail} />
     <Stack.Screen name="Driver timeline" component={DriverTimeline} />
-    <Stack.Screen name="Messages" component={Messages} />
-    <Stack.Screen name="Conversation" component={Conversation} />
-    <Stack.Screen name="New conversation" component={NewConversation} />
     <Stack.Screen name="Driver assignments" component={Operations.DriverRoster} />
     <Stack.Screen name="Fleet overview" component={Screens.ManagerHome} />
     <Stack.Screen name="Live records" component={Screens.ManagerLive} />
