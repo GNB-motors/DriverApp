@@ -14,6 +14,7 @@ import OwnerNavigator from '../telematics/OwnerNavigator';
 import { selectAppShell } from '../telematics/services/appShell';
 import UnsupportedRoleScreen from '../telematics/screens/UnsupportedRoleScreen';
 import LoginScreen from '../screens/onboarding/LoginScreen';
+import ForgotPasswordScreen from '../screens/onboarding/ForgotPasswordScreen';
 import { IntroScreen, LanguageScreen, MobileLoginScreen, OtpScreen } from '../driverUi/screens/OnboardingScreens';
 import SOSOptionsScreen from '../screens/driver/sos/SOSOptionsScreen';
 import SOSEmergencyActiveScreen from '../screens/driver/sos/SOSEmergencyActiveScreen';
@@ -42,6 +43,7 @@ function AuthStack({ initialRoute }) {
       <Stack.Screen name="Otp" component={OtpScreen} />
       <Stack.Screen name="Password login" component={LoginScreen} />
       <Stack.Screen name="Login" component={LoginScreen} />
+      <Stack.Screen name="Forgot password" component={ForgotPasswordScreen} />
     </Stack.Navigator>
   );
 }

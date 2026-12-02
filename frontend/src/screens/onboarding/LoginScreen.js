@@ -1,19 +1,25 @@
 import React, { useRef, useState } from 'react';
-import { View, TextInput, Pressable, ScrollView, KeyboardAvoidingView, Modal, Platform, StyleSheet } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { Path, Circle, Rect } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { AppText, colors, fontFamily } from '../../components/ui';
-import { BRAND, INK, HERO_COLORS, Glow, LineIcon, CtaButton } from './onboardingKit';
-
-const FIELD_ICON = '#5A6078';
+import { R } from '../../telematics/theme/redesignTheme';
 
 /**
- * Sign in — email OR mobile + password (all roles: driver / owner / manager).
- * Calls AuthContext.login; on success the role-based navigator swaps to the
- * right stack. Request failures remain visible; no offline demo login.
+ * R14 Sign in — email OR mobile + password for owners, managers, and staff.
+ * Preserves AuthContext.login contract while matching the exact redesigned shell.
  */
 export default function LoginScreen({ navigation }) {
   const insets = useSafeAreaInsets();
@@ -25,7 +31,6 @@ export default function LoginScreen({ navigation }) {
   const [focus, setFocus] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [resetOpen, setResetOpen] = useState(false);
 
   const ready = emailOrMobile.trim().length > 0 && password.length > 0;
 
@@ -35,7 +40,6 @@ export default function LoginScreen({ navigation }) {
     setError(null);
     try {
       await login(emailOrMobile.trim(), password);
-      // success → AppNavigator switches to the role stack; nothing to navigate.
     } catch (e) {
       setError(e?.message || 'Sign in failed. Check your details and try again.');
       setBusy(false);
@@ -43,283 +47,320 @@ export default function LoginScreen({ navigation }) {
   };
 
   return (
-    <View style={styles.screen}>
+    <View style={s.screen}>
       <StatusBar style="light" />
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <LinearGradient
-          colors={HERO_COLORS}
-          locations={[0, 0.55, 1]}
-          start={{ x: 0.5, y: 0 }}
-          end={{ x: 0.5, y: 1 }}
-          style={[styles.hero, { paddingTop: insets.top + 12 }]}
+      <KeyboardAvoidingView
+        style={s.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View
+          style={[
+            s.hero,
+            {
+              paddingTop: Math.max(insets.top + 16, 44),
+              paddingLeft: 24 + insets.left,
+              paddingRight: 24 + insets.right,
+            },
+          ]}
         >
-          <Glow id="signInGlow" size={280} rgb="130,155,245" opacity={0.45} style={styles.glow} />
-          {navigation.canGoBack() && (
+          {navigation.canGoBack() ? (
             <Pressable
               onPress={() => navigation.goBack()}
               accessibilityRole="button"
-              accessibilityLabel="Go back"
-              style={({ pressed }) => [styles.back, pressed && styles.backPressed]}
+              accessibilityLabel="Back"
+              style={({ pressed }) => [s.backBtn, pressed && { opacity: 0.75 }]}
             >
-              <LineIcon size={22} color="#FFFFFF" strokeWidth={2}>
-                <Path d="m15 18-6-6 6-6" />
-              </LineIcon>
+              <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
             </Pressable>
-          )}
-          <View style={styles.titleBlock}>
-            <AppText variant="display" weight="bold" color="#FFFFFF" style={styles.title}>
-              Sign in
-            </AppText>
-            <AppText color="#DCE3FD" style={styles.subtitle}>
-              Use your work email or mobile number and password.
-            </AppText>
-          </View>
-        </LinearGradient>
+          ) : null}
 
-        <View style={styles.sheet}>
+          <View style={s.badge}>
+            <Svg
+              width={30}
+              height={30}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke={R.blue}
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <Path d="M3 16V7h11v9" />
+              <Path d="M14 10h4l3 3v3h-7" />
+              <Circle cx="7" cy="17" r="2" />
+              <Circle cx="17" cy="17" r="2" />
+            </Svg>
+          </View>
+
+          <AppText variant="display" weight="extrabold" color="#FFFFFF" style={s.heroTitle}>
+            Highway Sahayak
+          </AppText>
+          <AppText variant="body" color={R.blueSoft} style={s.heroSub}>
+            For owners and managers. See your trucks, drivers and bills in one place.
+          </AppText>
+        </View>
+
+        <View style={s.sheet}>
           <ScrollView
-            style={styles.flex}
-            contentContainerStyle={[styles.sheetBody, { paddingBottom: Math.max(insets.bottom + 3, 20) }]}
+            style={s.flex}
+            contentContainerStyle={[
+              s.sheetBody,
+              {
+                paddingLeft: 20 + insets.left,
+                paddingRight: 20 + insets.right,
+                paddingBottom: Math.max(insets.bottom + 18, 24),
+              },
+            ]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <View style={styles.form}>
-              <Field label="Email or mobile" focused={focus === 'id'} style={styles.fieldId}>
-                <LineIcon size={20} color={FIELD_ICON}>
-                  <Circle cx="12" cy="8" r="4" />
-                  <Path d="M20 21a8 8 0 0 0-16 0" />
-                </LineIcon>
-                <TextInput
-                  value={emailOrMobile}
-                  onChangeText={setEmailOrMobile}
-                  placeholder="you@company.com or 98220 41188"
-                  placeholderTextColor="#8A90A6"
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="next"
-                  onSubmitEditing={() => passwordRef.current?.focus()}
-                  onFocus={() => setFocus('id')}
-                  onBlur={() => setFocus(null)}
-                  style={[styles.input, styles.inputId]}
-                />
-              </Field>
-
-              <Field
-                label="Password"
-                focused={focus === 'pw'}
-                style={styles.fieldPw}
-                below={error ? <ErrorRow message={error} /> : null}
-              >
-                <LineIcon size={20} color={FIELD_ICON}>
-                  <Rect x="4" y="11" width="16" height="10" rx="2" />
-                  <Path d="M8 11V7a4 4 0 0 1 8 0v4" />
-                </LineIcon>
-                <TextInput
-                  ref={passwordRef}
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="Your password"
-                  placeholderTextColor="#8A90A6"
-                  secureTextEntry={hidden}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="go"
-                  onSubmitEditing={signIn}
-                  onFocus={() => setFocus('pw')}
-                  onBlur={() => setFocus(null)}
-                  style={[styles.input, styles.inputPw]}
-                />
-                <Pressable
-                  onPress={() => setHidden((h) => !h)}
-                  accessibilityRole="button"
-                  accessibilityLabel={hidden ? 'Show password' : 'Hide password'}
-                  style={styles.eye}
-                >
-                  {hidden ? <EyeIcon /> : <EyeOffIcon />}
-                </Pressable>
-              </Field>
-
-              <View style={styles.forgotRow}>
-                <Pressable onPress={() => setResetOpen(true)} accessibilityRole="button" hitSlop={6}>
-                  {({ pressed }) => (
-                    <AppText weight="semibold" color={pressed ? '#2646BE' : '#4469F0'} style={styles.forgot}>
-                      Forgot password?
-                    </AppText>
-                  )}
-                </Pressable>
+            <View style={s.form}>
+              <View style={s.fieldGroup}>
+                <AppText variant="small" weight="bold" color={R.ink}>
+                  Email or mobile
+                </AppText>
+                <View style={[s.inputWrap, focus === 'id' && s.inputWrapFocused]}>
+                  <TextInput
+                    value={emailOrMobile}
+                    onChangeText={setEmailOrMobile}
+                    placeholder="you@company.com or 98220 41188"
+                    placeholderTextColor={R.subtle}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="next"
+                    onSubmitEditing={() => passwordRef.current?.focus()}
+                    onFocus={() => setFocus('id')}
+                    onBlur={() => setFocus(null)}
+                    style={s.input}
+                  />
+                </View>
               </View>
+
+              <View style={s.fieldGroup}>
+                <AppText variant="small" weight="bold" color={R.ink}>
+                  Password
+                </AppText>
+                <View style={[s.inputWrap, focus === 'pw' && s.inputWrapFocused]}>
+                  <TextInput
+                    ref={passwordRef}
+                    value={password}
+                    onChangeText={setPassword}
+                    placeholder="Password"
+                    placeholderTextColor={R.subtle}
+                    secureTextEntry={hidden}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="go"
+                    onSubmitEditing={signIn}
+                    onFocus={() => setFocus('pw')}
+                    onBlur={() => setFocus(null)}
+                    style={s.input}
+                  />
+                  <Pressable
+                    onPress={() => setHidden((h) => !h)}
+                    accessibilityRole="button"
+                    accessibilityLabel={hidden ? 'Show password' : 'Hide password'}
+                    style={s.eyeBtn}
+                  >
+                    <Ionicons
+                      name={hidden ? 'eye-outline' : 'eye-off-outline'}
+                      size={20}
+                      color={R.muted}
+                    />
+                  </Pressable>
+                </View>
+                {error ? (
+                  <View style={s.errorRow}>
+                    <Ionicons name="alert-circle" size={16} color={colors.error} />
+                    <AppText variant="caption" color={colors.error} style={{ flex: 1 }}>
+                      {error}
+                    </AppText>
+                  </View>
+                ) : null}
+              </View>
+
+              <Pressable
+                onPress={() => navigation.navigate('Forgot password')}
+                accessibilityRole="button"
+                style={s.forgotBtn}
+              >
+                <AppText variant="small" weight="bold" color={R.blue}>
+                  Forgot password?
+                </AppText>
+              </Pressable>
+
+              <Pressable
+                onPress={signIn}
+                disabled={!ready || busy}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  s.signInBtn,
+                  (!ready || busy) && s.signInBtnDisabled,
+                  pressed && ready && !busy && { opacity: 0.9 },
+                ]}
+              >
+                {busy ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <AppText variant="body" weight="bold" color="#FFFFFF" style={s.signInLabel}>
+                    Sign in
+                  </AppText>
+                )}
+              </Pressable>
             </View>
 
-            <View style={styles.flex} />
-            <CtaButton label="Sign in" onPress={signIn} disabled={!ready} loading={busy} />
+            <View style={s.spacer} />
+
+            <Pressable
+              onPress={() => navigation.navigate('Mobile login')}
+              accessibilityRole="button"
+              style={({ pressed }) => [s.driverCard, pressed && { opacity: 0.9 }]}
+            >
+              <AppText variant="small" color={R.muted} style={s.driverText}>
+                <AppText variant="small" weight="bold" color={R.ink}>
+                  Driver?{' '}
+                </AppText>
+                Use your mobile number and OTP.
+              </AppText>
+              <AppText variant="small" weight="bold" color={R.blue}>
+                Open
+              </AppText>
+            </Pressable>
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
-
-      <ResetPasswordDialog visible={resetOpen} onClose={() => setResetOpen(false)} />
     </View>
   );
 }
 
-function Field({ label, focused, style, below, children }) {
-  return (
-    <View style={styles.fieldGroup}>
-      <AppText weight="semibold" color="#30364D" style={styles.fieldLabel}>
-        {label}
-      </AppText>
-      <View style={[styles.field, style, focused && styles.fieldFocused]}>{children}</View>
-      {below}
-    </View>
-  );
-}
-
-function ErrorRow({ message }) {
-  return (
-    <View style={styles.errorRow}>
-      <LineIcon size={16} color={colors.error}>
-        <Circle cx="12" cy="12" r="10" />
-        <Path d="M12 8v4" />
-        <Path d="M12 16h.01" />
-      </LineIcon>
-      <AppText color={colors.error} style={styles.errorText}>
-        {message}
-      </AppText>
-    </View>
-  );
-}
-
-function ResetPasswordDialog({ visible, onClose }) {
-  const insets = useSafeAreaInsets();
-  return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-      <View style={[styles.scrim, Platform.OS === 'android' && { paddingBottom: 12 + insets.bottom }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
-        <View style={styles.dialog}>
-          <View style={styles.dialogHead}>
-            <View style={styles.dialogIcon}>
-              <LineIcon size={28} color={BRAND}>
-                <Path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
-                <Circle cx="16.5" cy="7.5" r=".5" fill={BRAND} />
-              </LineIcon>
-            </View>
-            <View style={styles.dialogText}>
-              <AppText variant="h2" weight="bold" color={INK} style={styles.dialogTitle}>
-                Reset your password
-              </AppText>
-              <AppText color="#4A5068" style={styles.dialogBody}>
-                Please ask your manager or GNBEdge support to reset your password.
-              </AppText>
-            </View>
-          </View>
-          <CtaButton label="OK" onPress={onClose} showArrow={false} raised={false} />
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
-function EyeIcon() {
-  return (
-    <LineIcon size={20} color={FIELD_ICON}>
-      <Path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0" />
-      <Circle cx="12" cy="12" r="3" />
-    </LineIcon>
-  );
-}
-
-function EyeOffIcon() {
-  return (
-    <LineIcon size={20} color={FIELD_ICON}>
-      <Path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
-      <Path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
-      <Path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
-      <Path d="m2 2 20 20" />
-    </LineIcon>
-  );
-}
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#FFFFFF' },
-  flex: { flex: 1 },
-
-  hero: { paddingHorizontal: 24, paddingBottom: 56, gap: 24, overflow: 'hidden' },
-  glow: { top: -110, right: -80 },
-  back: {
-    width: 44,
-    height: 44,
+const s = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: R.canvas,
+  },
+  flex: {
+    flex: 1,
+  },
+  hero: {
+    backgroundColor: R.blue,
+    paddingBottom: 60,
+    gap: 10,
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.25)',
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 6,
   },
-  backPressed: { backgroundColor: 'rgba(255,255,255,0.2)' },
-  titleBlock: { gap: 8 },
-  title: { fontSize: 32, lineHeight: 35.2, letterSpacing: -0.5 },
-  subtitle: { fontSize: 15, lineHeight: 22.5, maxWidth: 300 },
-
-  sheet: {
-    flex: 1,
-    marginTop: -28,
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    boxShadow: '0 -12px 32px rgba(14,27,77,0.18)',
-  },
-  sheetBody: { flexGrow: 1, paddingTop: 32, paddingHorizontal: 24 },
-  form: { gap: 20 },
-
-  fieldGroup: { gap: 8 },
-  fieldLabel: { fontSize: 13, lineHeight: 16 },
-  field: {
-    height: 56,
-    borderRadius: 14,
-    backgroundColor: '#F3F3F6',
-    borderWidth: 1.5,
-    borderColor: 'transparent',
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  fieldId: { gap: 10, paddingHorizontal: 14 },
-  fieldPw: { gap: 12, paddingLeft: 16, paddingRight: 6 },
-  fieldFocused: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#4469F0',
-    boxShadow: '0 0 0 3px rgba(47,88,238,0.20)',
-  },
-  input: { flex: 1, minWidth: 0, padding: 0, color: INK, fontFamily: fontFamily.display.regular },
-  inputId: { fontSize: 15 },
-  inputPw: { fontSize: 16 },
-  eye: { width: 44, height: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-
-  errorRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  errorText: { flex: 1, fontSize: 13, lineHeight: 18 },
-
-  forgotRow: { flexDirection: 'row', justifyContent: 'flex-end' },
-  forgot: { fontSize: 14, lineHeight: 17, paddingVertical: 8 },
-
-  scrim: { flex: 1, justifyContent: 'flex-end', padding: 12, backgroundColor: 'rgba(5,8,22,0.45)' },
-  dialog: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 32,
-    paddingTop: 28,
-    paddingHorizontal: 24,
-    paddingBottom: 20,
-    gap: 24,
-    boxShadow: '0 24px 48px rgba(5,8,22,0.3)',
-  },
-  dialogHead: { gap: 16, alignItems: 'flex-start' },
-  dialogIcon: {
+  badge: {
     width: 56,
     height: 56,
     borderRadius: 16,
-    backgroundColor: 'rgba(47,88,238,0.10)',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dialogText: { gap: 8 },
-  dialogTitle: { fontSize: 24, lineHeight: 28.8 },
-  dialogBody: { fontSize: 16, lineHeight: 24 },
+  heroTitle: {
+    fontSize: 30,
+    lineHeight: 34,
+    letterSpacing: -0.4,
+  },
+  heroSub: {
+    fontSize: 16,
+    lineHeight: 22,
+    maxWidth: 320,
+  },
+  sheet: {
+    flex: 1,
+    marginTop: -30,
+    backgroundColor: R.canvas,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+  },
+  sheetBody: {
+    flexGrow: 1,
+    paddingTop: 24,
+  },
+  form: {
+    gap: 14,
+  },
+  fieldGroup: {
+    gap: 6,
+  },
+  inputWrap: {
+    minHeight: 54,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: R.card,
+    borderWidth: 1,
+    borderColor: R.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  inputWrapFocused: {
+    borderColor: R.blue,
+  },
+  input: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 16,
+    color: R.ink,
+    fontFamily: fontFamily.display.medium,
+    paddingVertical: 12,
+  },
+  eyeBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+  },
+  forgotBtn: {
+    alignSelf: 'flex-end',
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  signInBtn: {
+    minHeight: 54,
+    borderRadius: 16,
+    backgroundColor: R.blue,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  signInBtnDisabled: {
+    opacity: 0.55,
+  },
+  signInLabel: {
+    fontSize: 16,
+  },
+  spacer: {
+    flex: 1,
+    minHeight: 24,
+  },
+  driverCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 18,
+    backgroundColor: R.card,
+    borderWidth: 1,
+    borderColor: R.border,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  driverText: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 20,
+  },
 });
