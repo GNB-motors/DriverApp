@@ -1,4 +1,3 @@
-import { CommunicationHome } from './CommunicationExperience';
 import { ExperienceTruth } from './TruthExperience';
 import { ExperienceSettings, BatteryHelp, PaperList, PaperDetail, DriverPapersReview, ExperienceInbox, FuelEntry } from './ExperienceExtras';
 import { UnavailableScreen } from './ExperienceUI';
@@ -7,7 +6,6 @@ import { DriverRestHours, PrivacyConsent, DriverHelp } from '../screens/DriverSe
 import { CapturePages, DocumentReminders } from '../screens/DriverIntegrationScreens';
 import { DriverBillForm } from '../screens/DriverWalletScreens';
 export const commonExperienceRoutes = {
-  'Crew messages': CommunicationHome,
   'Experience settings': ExperienceSettings,
   'Offline maps': UnavailableScreen,
   'Battery help': BatteryHelp,

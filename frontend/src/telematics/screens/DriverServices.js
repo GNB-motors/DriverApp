@@ -154,7 +154,7 @@ export function DriverHelp({ navigation }) {
       Linking.openURL(`tel:${action.target.mobile}`).catch(() => setError(c('dialerFailed')));
       return;
     }
-    if (action.kind === 'MESSAGE') { navigation.navigate('Messages'); return; }
+    if (action.kind === 'MESSAGE') { return; }
     if (action.kind === 'SOS') { navigation.navigate('SOS'); return; }
     if (action.kind === 'BREAKDOWN') {
       setBusy(true);
@@ -169,7 +169,7 @@ export function DriverHelp({ navigation }) {
     {data && <>
       <Card style={{ gap: 10 }}>
         <AppText variant="label" muted>{c('getHelp')}</AppText>
-        {(data.actions || []).map((action) => action.future
+        {(data.actions || []).filter((action) => action.kind !== 'MESSAGE').map((action) => action.future
           ? <AppText key={action.id} muted>{action.label} ({c('comingSoon')})</AppText>
           : <Button key={action.id} label={action.target?.name ? `${action.label} · ${action.target.name}` : action.label} variant={action.kind === 'SOS' ? 'danger' : 'secondary'} disabled={!action.available || busy} onPress={() => act(action)} />)}
       </Card>

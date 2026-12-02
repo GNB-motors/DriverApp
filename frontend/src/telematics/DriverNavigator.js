@@ -5,7 +5,6 @@ import { SiteCard, HelpfulCards } from './screens/DriverServices';
 import { DriverCrewScreen } from "./screens/CrewScreens";
 import { ErpTripsScreen, ErpTripScreen } from './screens/ErpTripsScreen';
 import StopReasonsScreen from './screens/StopReasonsScreen';
-import { Messages, Conversation } from './screens/OwnerCommunicationScreens';
 import React, { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -102,8 +101,6 @@ function DriverStack() {
       <Stack.Screen name="Existing alerts" component={Screens.DriverInbox} />
       <Stack.Screen name="Home" component={Screens.DriverHome} />
       <Stack.Screen name="Crew & driving" component={DriverCrewScreen} />
-      <Stack.Screen name="Messages" component={Messages} />
-      <Stack.Screen name="Conversation" component={Conversation} />
       <Stack.Screen name="Quick add" component={Screens.QuickAdd} options={{ presentation: 'modal' }} />
       <Stack.Screen name="My truck" component={Screens.MyTruck} />
       <Stack.Screen name="Change truck" component={Screens.ChangeTruck} />

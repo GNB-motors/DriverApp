@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as Crypto from "expo-crypto";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
-import { Image, Linking, Platform, View } from "react-native";
+import { Image, Linking, Platform, Pressable, TextInput, View } from "react-native";
+import { R, getInitials } from "../theme/redesignTheme";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import {
@@ -52,19 +53,25 @@ function useCommunicationScope() {
 export function Messages({ navigation }) {
   const { user, service, branch, key } = useCommunicationScope();
   const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
   const request = useOwnerRequest(
     `${key}:conversations:${page}`,
     () => service.conversations(branch, page),
     15000,
   );
   useEffect(() => setPage(1), [key]);
+  const allItems = request.data?.items || [];
+  const filteredItems = allItems.filter((t) =>
+    !search.trim() || String(t.title || "").toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const isOwner = user.role === "OWNER";
+
   return (
     <Screen
       navigation={navigation}
       title="Messages"
-      subtitle="Your team, one conversation away."
       action={
-        user.role === "OWNER" ? (
+        isOwner ? (
           <IconAction
             icon="add"
             label="New conversation or broadcast"
@@ -74,72 +81,163 @@ export function Messages({ navigation }) {
       }
     >
       <RequestState request={request} />
-      {request.data && (
+      {request.data ? (
         <>
-          {!request.data.items.length && (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 10,
+              minHeight: 48,
+              paddingHorizontal: 14,
+              borderRadius: 14,
+              backgroundColor: R.card,
+              borderWidth: 1,
+              borderColor: R.border,
+            }}
+          >
+            <Ionicons name="search-outline" size={18} color={R.muted} />
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search people"
+              placeholderTextColor={R.subtle}
+              style={{ flex: 1, minWidth: 0, fontSize: 16, color: R.ink, paddingVertical: 8 }}
+            />
+          </View>
+
+          {!filteredItems.length ? (
             <Card padding={28} style={{ alignItems: "center", gap: 14 }}>
               <View
                 style={{
                   width: 64,
                   height: 64,
                   borderRadius: 20,
-                  backgroundColor: colors.blueTint,
+                  backgroundColor: R.blueTint,
                   alignItems: "center",
                   justifyContent: "center",
                 }}
               >
-                <Ionicons
-                  name="chatbubbles-outline"
-                  size={30}
-                  color={colors.primary}
-                />
+                <Ionicons name="chatbubbles-outline" size={30} color={R.blue} />
               </View>
               <AppText variant="h3" center>
                 Keep your team in sync
               </AppText>
               <AppText variant="small" muted center>
-                {user.role === "OWNER"
+                {isOwner
                   ? "Start a direct conversation, create a group or send an update to your drivers."
                   : "Conversations with your owner and crew will appear here."}
               </AppText>
-              {user.role === "OWNER" && (
+              {isOwner ? (
                 <Button
                   label="Start a conversation"
                   size="sm"
                   icon="add"
                   onPress={() => navigation.navigate("New conversation")}
                 />
-              )}
+              ) : null}
             </Card>
-          )}
-          {!!request.data.items.length && (
-            <Card padding={0}>
-              {request.data.items.map((thread, index) => (
-                <OwnerGroupRow
-                  key={thread._id}
-                  title={thread.title}
-                  subtitle={`${thread.type === "DIRECT" ? "Direct message" : thread.type === "BROADCAST" ? "Broadcast" : "Group"} · ${thread.members.length} people`}
-                  icon={
-                    thread.type === "GROUP"
-                      ? "people-outline"
-                      : thread.type === "BROADCAST"
-                        ? "megaphone-outline"
-                        : "chatbubble-outline"
-                  }
-                  last={index === request.data.items.length - 1}
-                  right={
-                    thread.state === "SCHEDULED" ? (
-                      <Badge tone="pending" label="Scheduled" />
-                    ) : undefined
-                  }
-                  onPress={() =>
-                    navigation.navigate("Conversation", { id: thread._id })
-                  }
-                />
-              ))}
-            </Card>
-          )}
-          {request.data.total > 30 && (
+          ) : null}
+
+          {filteredItems.length > 0 ? (
+            <View
+              style={{
+                borderRadius: 18,
+                backgroundColor: R.card,
+                borderWidth: 1,
+                borderColor: R.border,
+                overflow: "hidden",
+              }}
+            >
+              {filteredItems.map((thread, index) => {
+                const isGroupOrBroadcast = thread.type === "GROUP" || thread.type === "BROADCAST";
+                const unread = Number(thread.unreadCount || thread.unread || 0);
+                const whenText = thread.lastMessageAt
+                  ? new Date(thread.lastMessageAt).toLocaleTimeString("en-IN", {
+                      hour: "numeric",
+                      minute: "2-digit",
+                      hour12: true,
+                    })
+                  : "";
+                return (
+                  <Pressable
+                    key={thread._id}
+                    onPress={() => navigation.navigate("Conversation", { id: thread._id })}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 12,
+                      minHeight: 68,
+                      paddingHorizontal: 14,
+                      paddingVertical: 10,
+                      borderTopWidth: index > 0 ? 1 : 0,
+                      borderTopColor: R.border,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 22,
+                        backgroundColor: isGroupOrBroadcast ? R.blueTint : R.greenTint,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <AppText
+                        variant="small"
+                        weight="extrabold"
+                        color={isGroupOrBroadcast ? R.blue : R.greenInk}
+                      >
+                        {getInitials(thread.title)}
+                      </AppText>
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+                        <AppText variant="body" weight="bold" color={R.ink} numberOfLines={1} style={{ flex: 1 }}>
+                          {thread.title}
+                        </AppText>
+                        {whenText ? (
+                          <AppText variant="caption" color={R.muted}>
+                            {whenText}
+                          </AppText>
+                        ) : null}
+                      </View>
+                      <AppText variant="small" color={R.muted} numberOfLines={1}>
+                        {thread.lastMessagePreview ||
+                          `${thread.type === "DIRECT" ? "Direct message" : thread.type === "BROADCAST" ? "Broadcast" : "Group"} · ${thread.members.length} people`}
+                      </AppText>
+                    </View>
+                    {unread > 0 ? (
+                      <View
+                        style={{
+                          minWidth: 22,
+                          height: 22,
+                          paddingHorizontal: 6,
+                          borderRadius: 11,
+                          backgroundColor: R.blue,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <AppText variant="caption" weight="extrabold" color="#FFFFFF">
+                          {unread}
+                        </AppText>
+                      </View>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {!isOwner ? (
+            <AppText variant="caption" color={R.muted} style={{ paddingHorizontal: 4 }}>
+              Only owners can start new group chats.
+            </AppText>
+          ) : null}
+
+          {request.data.total > 30 ? (
             <View style={{ flexDirection: "row", gap: 12 }}>
               <Button
                 label="Previous"
@@ -156,9 +254,9 @@ export function Messages({ navigation }) {
                 onPress={() => setPage(page + 1)}
               />
             </View>
-          )}
+          ) : null}
         </>
-      )}
+      ) : null}
     </Screen>
   );
 }
@@ -443,97 +541,97 @@ function CardMessage({ item, user, onExplain }) {
 function MessageItem({ item, user, acknowledge, onExplain }) {
   const sent = String(item.senderId) === String(user._id);
   const [receiptsOpen, setReceiptsOpen] = useState(false);
+  const timeStr = new Date(item.createdAt).toLocaleTimeString("en-IN", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+  const anyRead = item.recipients?.some((r) => r.readAt || r.acknowledgedAt);
+
   return (
-    <Card
-      variant={sent ? "tinted" : "surface"}
+    <View
       style={{
-        gap: 10,
-        maxWidth: "94%",
         alignSelf: sent ? "flex-end" : "flex-start",
-        minWidth: "60%",
+        maxWidth: "82%",
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderRadius: 18,
+        borderBottomLeftRadius: sent ? 18 : 6,
+        borderBottomRightRadius: sent ? 6 : 18,
+        backgroundColor: sent ? R.blue : R.card,
+        borderWidth: sent ? 0 : 1,
+        borderColor: R.border,
+        gap: 8,
       }}
     >
-      <AppText variant="caption" muted>
-        {sent ? "You" : "Fleet colleague"} ·{" "}
-        {new Date(item.createdAt).toLocaleString()}
-      </AppText>
-      {item.text ? <AppText>{item.text}</AppText> : null}
-      {item.kind === "PHOTO" && item.mediaUrl && (
+      {item.text ? (
+        <AppText variant="body" color={sent ? "#FFFFFF" : R.ink} style={{ fontSize: 15, lineHeight: 20 }}>
+          {item.text}
+        </AppText>
+      ) : null}
+      {item.kind === "PHOTO" && item.mediaUrl ? (
         <Image
           source={{ uri: item.mediaUrl }}
-          style={{ width: "100%", height: 240 }}
-          resizeMode="contain"
+          style={{ width: 220, height: 180, borderRadius: 12 }}
+          resizeMode="cover"
           accessibilityLabel="Message photo"
         />
-      )}
-      {item.kind === "VOICE" && item.mediaUrl && (
-        <VoicePlayer url={item.mediaUrl} />
-      )}
-      {item.kind === "LOCATION" && (
-        <>
-          <AppText>
-            {item.location.lat}, {item.location.lng}
-          </AppText>
-          <Button
-            label="Open shared location"
-            variant="secondary"
-            onPress={() =>
-              Linking.openURL(
-                `https://www.google.com/maps/search/?api=1&query=${item.location.lat},${item.location.lng}`,
-              ).catch(() => {})
-            }
-          />
-        </>
-      )}
-      {item.kind === "CARD" && (
-        <CardMessage item={item} user={user} onExplain={onExplain} />
-      )}
-      {sent ? (
-        <>
-          <AppText variant="caption">
-            {item.recipients.filter((r) => r.deliveredAt).length}/
-            {item.recipients.length} fetched ·{" "}
-            {item.recipients.filter((r) => r.readAt).length} read ·{" "}
-            {item.recipients.filter((r) => r.acknowledgedAt).length}{" "}
-            acknowledged ·{" "}
-            {item.recipients.filter((r) => r.skippedReason).length} skipped
-          </AppText>
-          <Button
-            size="sm"
-            fullWidth={false}
-            label={receiptsOpen ? "Hide delivery details" : "Delivery details"}
-            variant="ghost"
-            onPress={() => setReceiptsOpen(!receiptsOpen)}
-          />
-          {receiptsOpen &&
-            item.recipients.map((r) => (
-              <AppText key={String(r.userId)} variant="caption" muted>
-                {r.label || "Recipient"}:{" "}
-                {r.skippedReason
-                  ? "skipped: no longer active in this scope"
-                  : r.acknowledgedAt
-                    ? "acknowledged"
-                    : r.readAt
-                      ? "read"
-                      : r.deliveredAt
-                        ? "fetched"
-                        : "waiting"}
-              </AppText>
-            ))}
-        </>
-      ) : (
+      ) : null}
+      {item.kind === "VOICE" && item.mediaUrl ? <VoicePlayer url={item.mediaUrl} /> : null}
+      {item.kind === "LOCATION" ? (
         <Button
-          label={
-            item.recipients[0]?.acknowledgedAt
-              ? "Acknowledged"
-              : "Acknowledge message"
-          }
-          disabled={!!item.recipients[0]?.acknowledgedAt}
+          label="Open shared location"
           variant="secondary"
-          onPress={() => acknowledge(item._id)}
+          onPress={() =>
+            Linking.openURL(
+              `https://www.google.com/maps/search/?api=1&query=${item.location.lat},${item.location.lng}`,
+            ).catch(() => {})
+          }
         />
-      )}
-    </Card>
+      ) : null}
+      {item.kind === "CARD" ? <CardMessage item={item} user={user} onExplain={onExplain} /> : null}
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <AppText variant="caption" color={sent ? R.blueOnLight : R.muted}>
+          {timeStr}{sent ? (anyRead ? " · seen" : " · sent") : ""}
+        </AppText>
+        {!sent ? (
+          <Pressable
+            disabled={!!item.recipients?.[0]?.acknowledgedAt}
+            onPress={() => acknowledge(item._id)}
+          >
+            <AppText
+              variant="caption"
+              weight="bold"
+              color={item.recipients?.[0]?.acknowledgedAt ? R.greenInk : R.blue}
+            >
+              {item.recipients?.[0]?.acknowledgedAt ? "Seen" : "Mark seen"}
+            </AppText>
+          </Pressable>
+        ) : (
+          <Pressable onPress={() => setReceiptsOpen(!receiptsOpen)}>
+            <AppText variant="caption" color={R.blueOnLight}>
+              {receiptsOpen ? "Hide" : "Details"}
+            </AppText>
+          </Pressable>
+        )}
+      </View>
+      {sent && receiptsOpen
+        ? item.recipients.map((r) => (
+            <AppText key={String(r.userId)} variant="caption" color={R.blueSoft}>
+              {r.label || "Recipient"}:{" "}
+              {r.skippedReason
+                ? "skipped"
+                : r.acknowledgedAt
+                  ? "acknowledged"
+                  : r.readAt
+                    ? "read"
+                    : r.deliveredAt
+                      ? "fetched"
+                      : "waiting"}
+            </AppText>
+          ))
+        : null}
+    </View>
   );
 }
 function AttachmentAction({ icon, label, text, disabled, onPress }) {
@@ -796,37 +894,98 @@ export function Conversation({ navigation, route }) {
             />
           )}
           {writable && (
-            <>
-              <TextField
-                label="Message"
-                value={text}
-                onChangeText={setText}
-                multiline
-                editable={!locked}
-                maxLength={5000}
-              />
-              {asset && (
-                <AppText>
-                  {kind}: {asset.name}
-                </AppText>
-              )}
-              <Button
-                label={write.draft ? "Retry saved message" : "Send message"}
-                loading={write.busy}
-                disabled={
-                  !write.ready ||
-                  (!write.draft && !text.trim() && !asset) ||
-                  recorderState.isRecording
-                }
-                onPress={() => send()}
-              />
-              <View
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  gap: 8,
-                }}
-              >
+            <View
+              style={{
+                borderRadius: 20,
+                backgroundColor: R.card,
+                borderWidth: 1,
+                borderColor: R.border,
+                padding: 10,
+                gap: 8,
+              }}
+            >
+              {asset ? (
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 6 }}>
+                  <AppText variant="caption" weight="bold" color={R.blue}>
+                    {kind}: {asset.name}
+                  </AppText>
+                  <Pressable
+                    onPress={() => {
+                      setAsset(null);
+                      setKind("TEXT");
+                    }}
+                  >
+                    <AppText variant="caption" weight="bold" color={R.redInk}>
+                      Remove
+                    </AppText>
+                  </Pressable>
+                </View>
+              ) : null}
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <TextInput
+                  value={text}
+                  onChangeText={setText}
+                  placeholder="Message"
+                  placeholderTextColor={R.subtle}
+                  multiline
+                  editable={!locked}
+                  maxLength={5000}
+                  style={{
+                    flex: 1,
+                    minHeight: 46,
+                    maxHeight: 110,
+                    paddingHorizontal: 16,
+                    paddingVertical: 10,
+                    borderRadius: 24,
+                    borderWidth: 1,
+                    borderColor: R.border,
+                    backgroundColor: R.canvas,
+                    fontSize: 15,
+                    color: R.ink,
+                  }}
+                />
+                {text.trim() || asset || write.draft ? (
+                  <Pressable
+                    disabled={!write.ready || write.busy || recorderState.isRecording}
+                    onPress={() => send()}
+                    accessibilityRole="button"
+                    accessibilityLabel={write.draft ? "Retry saved message" : "Send message"}
+                    style={{
+                      width: 50,
+                      height: 50,
+                      borderRadius: 25,
+                      backgroundColor: R.blue,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: !write.ready || write.busy ? 0.5 : 1,
+                    }}
+                  >
+                    <Ionicons name="send" size={20} color="#FFFFFF" />
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    disabled={locked}
+                    onPress={record}
+                    accessibilityRole="button"
+                    accessibilityLabel={recorderState.isRecording ? "Stop recording" : "Hold or tap to talk"}
+                    style={{
+                      width: 50,
+                      height: 50,
+                      borderRadius: 25,
+                      backgroundColor: recorderState.isRecording ? R.red : R.blue,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Ionicons
+                      name={recorderState.isRecording ? "stop" : "mic-outline"}
+                      size={22}
+                      color="#FFFFFF"
+                    />
+                  </Pressable>
+                )}
+              </View>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
                 <AttachmentAction
                   icon="image-outline"
                   label="Attach photo"
@@ -835,16 +994,8 @@ export function Conversation({ navigation, route }) {
                   onPress={pickPhoto}
                 />
                 <AttachmentAction
-                  icon={
-                    recorderState.isRecording
-                      ? "stop-circle-outline"
-                      : "mic-outline"
-                  }
-                  label={
-                    recorderState.isRecording
-                      ? "Stop and attach voice note"
-                      : "Record voice note"
-                  }
+                  icon={recorderState.isRecording ? "stop-circle-outline" : "mic-outline"}
+                  label={recorderState.isRecording ? "Stop and attach voice note" : "Record voice note"}
                   text={recorderState.isRecording ? "Stop" : "Voice"}
                   disabled={locked}
                   onPress={record}
@@ -860,32 +1011,11 @@ export function Conversation({ navigation, route }) {
                   icon="document-text-outline"
                   label="Send structured update"
                   text="Update"
-                  disabled={
-                    locked ||
-                    !text.trim() ||
-                    !!asset ||
-                    recorderState.isRecording
-                  }
-                  onPress={() =>
-                    send({
-                      kind: "CARD",
-                      card: { title: "Fleet update", detail: text },
-                    })
-                  }
+                  disabled={locked || !text.trim() || !!asset || recorderState.isRecording}
+                  onPress={() => send({ kind: "CARD", card: { title: "Fleet update", detail: text } })}
                 />
               </View>
-              {asset && (
-                <Button
-                  label="Remove attachment"
-                  variant="ghost"
-                  disabled={locked}
-                  onPress={() => {
-                    setAsset(null);
-                    setKind("TEXT");
-                  }}
-                />
-              )}
-            </>
+            </View>
           )}
         </>
       )}

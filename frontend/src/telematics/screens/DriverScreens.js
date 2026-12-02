@@ -282,7 +282,7 @@ export function DriverInbox({ navigation }) {
     return () => { active = false; };
   }, [service, filter, page, data?.unreadCount, revision]);
   return <Page navigation={navigation} title="Your inbox" subtitle="Your duty, assignment, support and incident updates." allowEmpty>
-    <MenuRow title="Messages" icon="chatbubbles-outline" onPress={() => navigation.navigate('Messages')} /><MenuRow title="Document reminders" icon="calendar-outline" onPress={() => navigation.navigate('Document reminders')} /><MenuRow title="Questions from the office" icon="help-circle-outline" onPress={() => navigation.navigate('Driver questions')} /><View style={s.filters}>{['All', 'Unread'].map((item) => <Pressable key={item} style={[s.filter, filter === item && s.activeFilter]} accessibilityRole="button" accessibilityState={{ selected: filter === item }} onPress={() => { setFilter(item); setPage(1); }}><AppText weight="semibold" color={filter === item ? colors.white : colors.textMuted}>{item}</AppText></Pressable>)}</View>
+    <MenuRow title="Document reminders" icon="calendar-outline" onPress={() => navigation.navigate('Document reminders')} /><MenuRow title="Questions from the office" icon="help-circle-outline" onPress={() => navigation.navigate('Driver questions')} /><View style={s.filters}>{['All', 'Unread'].map((item) => <Pressable key={item} style={[s.filter, filter === item && s.activeFilter]} accessibilityRole="button" accessibilityState={{ selected: filter === item }} onPress={() => { setFilter(item); setPage(1); }}><AppText weight="semibold" color={filter === item ? colors.white : colors.textMuted}>{item}</AppText></Pressable>)}</View>
     {error ? <><DataState state="error" onRetry={() => setRevision((old) => old + 1)} /><AppText color={colors.error} accessibilityRole="alert">{error}</AppText></> : !feed ? <DataState state="loading" /> : <>
       <AppText muted>{feed.unreadCount} unread · {feed.total} matching alerts</AppText>
       {feed.items.map((alert) => <AlertRow key={alert.id} alert={alert} onPress={() => navigation.navigate('Alert detail', { id: alert.id })} />)}
@@ -415,7 +415,7 @@ export function DriverMore({ navigation }) {
     },
     {
       key: 'moreMessagesRecords',
-      items: [['Wallet', 'wallet-outline'], ['Advances', 'cash-outline'], ['My captures', 'camera-outline'], ['Document reminders', 'calendar-outline'], ['Nearby reports', 'warning-outline'], ['Helpful cards', 'information-circle-outline'], ['Driver questions', 'help-circle-outline'], ['Messages', 'chatbubbles-outline'], ['Documents', 'document-text-outline'], ['Fuel history', 'water-outline'], ['My issues', 'construct-outline'], ['Workshop bills', 'receipt-outline'], ['Support', 'help-circle-outline']],
+      items: [['Wallet', 'wallet-outline'], ['Advances', 'cash-outline'], ['My captures', 'camera-outline'], ['Document reminders', 'calendar-outline'], ['Nearby reports', 'warning-outline'], ['Helpful cards', 'information-circle-outline'], ['Driver questions', 'help-circle-outline'], ['Documents', 'document-text-outline'], ['Fuel history', 'water-outline'], ['My issues', 'construct-outline'], ['Workshop bills', 'receipt-outline'], ['Support', 'help-circle-outline']],
     },
     {
       key: 'moreAccount',
