@@ -384,21 +384,16 @@ export default function RouteReplayScreen({ navigation, route }) {
       <View
         pointerEvents="box-none"
         onLayout={(event) => setHeaderH(event.nativeEvent.layout.height)}
-        style={[styles.header, { paddingTop: insets.top + 6, paddingLeft: insets.left + 12, paddingRight: insets.right + 12 }]}
+        style={[styles.header, { paddingTop: insets.top + 8, paddingLeft: insets.left + 14, paddingRight: insets.right + 14 }]}
       >
         <View style={styles.topBar}>
-          <RoundButton icon="arrow-back" label="Go back" onPress={() => navigation.goBack()} />
-          <View style={styles.plate}>
-            <AppText variant="small" mono weight="bold" color={colors.white} numberOfLines={1}>
-              {plate || reg || "TRUCK"}
-            </AppText>
-          </View>
+          <RoundButton icon="chevron-back" label="Back" onPress={() => navigation.goBack()} />
           <View style={styles.flex}>
-            <AppText variant="caption" weight="bold" numberOfLines={1}>
-              {hasRoute ? `${summary.km} km · ${load.label}` : load.label || "Track & replay"}
+            <AppText variant="body" weight="extrabold" color="#171C30" numberOfLines={1}>
+              {hasRoute ? `${summary.km} km · ${load.label}` : load.label || "Route replay"}
             </AppText>
-            <AppText variant="caption" muted numberOfLines={1}>
-              {vehicle?.model && vehicle.model !== "Model unavailable" ? vehicle.model : "Fleet vehicle"}
+            <AppText variant="caption" color="#555E74" numberOfLines={1}>
+              {plate || reg || vehicle?.model || "Track & replay"}
             </AppText>
           </View>
           <Pressable
@@ -407,12 +402,33 @@ export default function RouteReplayScreen({ navigation, route }) {
             style={styles.rangeButton}
             onPress={() => setRangeOpen(true)}
           >
-            <Ionicons name="calendar-outline" size={15} color={colors.primary} />
-            <AppText variant="caption" weight="bold" color={colors.primaryDeep}>
+            <Ionicons name="calendar-outline" size={14} color="#213EA7" />
+            <AppText variant="caption" weight="bold" color="#213EA7">
               {presetShort}
             </AppText>
-            <Ionicons name="chevron-down" size={12} color={colors.primaryDeep} />
+            <Ionicons name="chevron-down" size={12} color="#213EA7" />
           </Pressable>
+        </View>
+
+        <View style={styles.daySegmentedBar}>
+          {[
+            { key: "today", label: "Today" },
+            { key: "yesterday", label: "Yesterday" },
+            { key: "last7", label: "7 days" },
+          ].map((opt) => {
+            const on = preset === opt.key;
+            return (
+              <Pressable
+                key={opt.key}
+                onPress={() => setPreset(opt.key)}
+                style={[styles.daySegBtn, on && styles.daySegBtnOn]}
+              >
+                <AppText variant="small" weight="bold" color={on ? "#FFFFFF" : "#555E74"}>
+                  {opt.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
         </View>
 
         <View style={styles.modeRow} pointerEvents="box-none">
@@ -818,7 +834,7 @@ const card = {
 };
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#E5E9EF" },
+  screen: { flex: 1, backgroundColor: "#F3F3F6" },
   flex: { flex: 1 },
   row: { flexDirection: "row", alignItems: "center", gap: 10 },
   between: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
@@ -826,46 +842,65 @@ const styles = StyleSheet.create({
   topBar: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    backgroundColor: "rgba(255,255,255,0.97)",
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-    borderRadius: radius.lg,
+    gap: 10,
+    backgroundColor: "rgba(255,255,255,0.98)",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: "#E2E6EF",
     ...elevation.md,
   },
+  daySegmentedBar: {
+    flexDirection: "row",
+    padding: 4,
+    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E2E6EF",
+    ...elevation.sm,
+  },
+  daySegBtn: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  daySegBtnOn: {
+    backgroundColor: "#213EA7",
+  },
   plate: {
-    backgroundColor: "#0F172A",
+    backgroundColor: "#171C30",
     paddingHorizontal: 7,
     paddingVertical: 3,
-    borderRadius: 5,
+    borderRadius: 6,
     maxWidth: 130,
   },
   rangeButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 3,
-    backgroundColor: "#EFF6FF",
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: "#BFDBFE",
+    gap: 4,
+    backgroundColor: "#EAEEFF",
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 12,
   },
   modeRow: { alignItems: "center" },
   modeTabs: {
     flexDirection: "row",
     gap: 4,
-    backgroundColor: "rgba(15,23,42,0.85)",
+    backgroundColor: "rgba(23,28,48,0.88)",
     padding: 3,
     borderRadius: radius.full,
     ...elevation.sm,
   },
   modeTab: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.full },
-  modeTabActive: { backgroundColor: colors.primary },
+  modeTabActive: { backgroundColor: "#213EA7" },
   controls: { position: "absolute", gap: 8, zIndex: 10 },
-  round: { backgroundColor: "#F1F5F9", alignItems: "center", justifyContent: "center", ...elevation.sm },
-  roundPrimary: { backgroundColor: colors.primary, ...elevation.md },
-  roundActive: { backgroundColor: colors.primary },
+  round: { backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#E2E6EF", alignItems: "center", justifyContent: "center", ...elevation.sm },
+  roundPrimary: { backgroundColor: "#213EA7", borderColor: "#213EA7", ...elevation.md },
+  roundActive: { backgroundColor: "#213EA7", borderColor: "#213EA7" },
   loadingWrap: { position: "absolute", left: 0, right: 0, alignItems: "center", zIndex: 9 },
   loadingPill: {
     flexDirection: "row",

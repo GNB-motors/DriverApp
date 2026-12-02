@@ -339,8 +339,8 @@ const styles = StyleSheet.create({
     ...elevation.sm,
   },
   chipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primaryDeep,
+    backgroundColor: "#213EA7",
+    borderColor: "#213EA7",
     ...elevation.md,
   },
   chipTopRow: {

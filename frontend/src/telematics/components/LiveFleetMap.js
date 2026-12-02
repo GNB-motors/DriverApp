@@ -21,7 +21,6 @@ import {
 import { truckSvg } from "./truckIcon";
 import { clusterVehicles } from "./clustering";
 
-const INTRO_DELAY_MS = 400;
 const PLATE_GAP = 4;
 const PLATE_HEIGHT = 22;
 const FOCUS_DELTA = 2;
@@ -128,20 +127,10 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
   const map = useRef(null);
   const region = useRef(INDIA_REGION);
   const [currentRegion, setCurrentRegion] = useState(INDIA_REGION);
+  const [mapReady, setMapReady] = useState(false);
+  const lastFittedSignature = useRef(null);
   const intro = useRef(null);
   useEffect(() => () => clearTimeout(intro.current), []);
-
-  const showIndiaThenZoom = () => {
-    fit(INDIA_CORNERS, false);
-    const overview = fleetOverview(
-      vehicles.map((vehicle) => vehicle.coordinates),
-    );
-    if (overview)
-      intro.current = setTimeout(
-        () => map.current?.animateToRegion(overview, 900),
-        INTRO_DELAY_MS,
-      );
-  };
 
   const fit = (coordinates, animated = true) =>
     map.current?.fitToCoordinates(coordinates, {
@@ -149,28 +138,89 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
       animated,
     });
 
+  const frameVehicles = useMemo(
+    () => (list, animated = true) => {
+      if (!map.current) return;
+      const coords = (list || [])
+        .map((vehicle) => vehicle.coordinates)
+        .filter(Boolean);
+      if (!coords.length) {
+        fit(INDIA_CORNERS, false);
+        return;
+      }
+      if (coords.length === 1) {
+        map.current.animateToRegion(
+          {
+            ...coords[0],
+            latitudeDelta: 0.08,
+            longitudeDelta: 0.08,
+          },
+          animated ? 550 : 0,
+        );
+        return;
+      }
+      const overview = fleetOverview(coords);
+      if (overview) {
+        map.current.animateToRegion(overview, animated ? 600 : 0);
+      } else {
+        fit(coords, animated);
+      }
+    },
+    [],
+  );
+
+  const vehicleSignature = useMemo(
+    () =>
+      vehicles
+        .map((v) => String(v.id))
+        .sort()
+        .join(","),
+    [vehicles],
+  );
+
+  const onMapReadyHandler = () => {
+    setMapReady(true);
+    if (vehicles.length > 0) {
+      lastFittedSignature.current = vehicleSignature;
+      intro.current = setTimeout(() => frameVehicles(vehicles, true), 150);
+    } else {
+      lastFittedSignature.current = "";
+      fit(INDIA_CORNERS, false);
+    }
+  };
+
+  // Auto-frame vehicles whenever they finish loading asynchronously or filter/branch changes.
+  useEffect(() => {
+    if (!mapReady || !map.current) return;
+    if (!vehicles.length) return;
+    if (lastFittedSignature.current === vehicleSignature) return;
+    lastFittedSignature.current = vehicleSignature;
+    clearTimeout(intro.current);
+    intro.current = setTimeout(() => frameVehicles(vehicles, true), 180);
+  }, [mapReady, vehicleSignature, vehicles, frameVehicles]);
+
   useImperativeHandle(
     ref,
     () => ({
       showIndia: () => fit(INDIA_CORNERS),
       showFleet: () => {
-        if (vehicles.length) fit(vehicles.map((vehicle) => vehicle.coordinates));
+        if (vehicles.length) frameVehicles(vehicles, true);
       },
       // Zooms in to roughly district level when far out; never zooms back out.
       focus: (vehicle) => {
         const { latitudeDelta, longitudeDelta } = region.current;
-        const scale = Math.min(1, FOCUS_DELTA / latitudeDelta);
+        const scale = Math.min(1, FOCUS_DELTA / Math.max(latitudeDelta, 0.02));
         map.current?.animateToRegion(
           {
             ...vehicle.coordinates,
-            latitudeDelta: latitudeDelta * scale,
-            longitudeDelta: longitudeDelta * scale,
+            latitudeDelta: Math.min(0.18, Math.max(0.02, latitudeDelta * scale)),
+            longitudeDelta: Math.min(0.18, Math.max(0.02, longitudeDelta * scale)),
           },
           500,
         );
       },
     }),
-    [vehicles],
+    [vehicles, frameVehicles],
   );
 
   const clusteredItems = useMemo(
@@ -218,7 +268,7 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
       ref={map}
       style={StyleSheet.absoluteFill}
       initialRegion={INDIA_REGION}
-      onMapReady={showIndiaThenZoom}
+      onMapReady={onMapReadyHandler}
       onRegionChangeComplete={(next) => {
         region.current = next;
         setCurrentRegion(next);

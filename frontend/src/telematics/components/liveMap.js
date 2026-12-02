@@ -15,7 +15,8 @@ export const INDIA_REGION = {
   longitudeDelta: 31,
 };
 
-// One zoom level in from the all-India frame, widened when the fleet is spread out.
+// Frame the active trucks cleanly in view: tight city/highway view for one truck,
+// or bounded overview for a spread-out fleet without forcing an all-India zoom.
 export function fleetOverview(coordinates) {
   if (!coordinates.length) return null;
   const lats = coordinates.map((point) => point.latitude);
@@ -24,17 +25,15 @@ export function fleetOverview(coordinates) {
   const north = Math.max(...lats);
   const west = Math.min(...lngs);
   const east = Math.max(...lngs);
-  const delta = Math.max(
-    INDIA_REGION.latitudeDelta / 2,
-    (north - south) * 1.5,
-    (east - west) * 1.5,
-  );
-  if (delta >= INDIA_REGION.latitudeDelta) return null;
+  const latSpan = north - south;
+  const lngSpan = east - west;
+  const MIN_DELTA = 0.14;
+  const MAX_DELTA = 28;
   return {
     latitude: (south + north) / 2,
     longitude: (west + east) / 2,
-    latitudeDelta: delta,
-    longitudeDelta: delta,
+    latitudeDelta: Math.min(MAX_DELTA, Math.max(MIN_DELTA, latSpan * 1.45)),
+    longitudeDelta: Math.min(MAX_DELTA, Math.max(MIN_DELTA, lngSpan * 1.45)),
   };
 }
 

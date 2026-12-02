@@ -3,7 +3,9 @@ import React, {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
+  useState,
 } from "react";
 import { View, StyleSheet } from "react-native";
 import { GoogleMap, MarkerF, useJsApiLoader } from "@react-google-maps/api";
@@ -16,7 +18,6 @@ import {
   markerHeading,
 } from "./liveMap";
 import { truckSvg } from "./truckIcon";
-const INTRO_DELAY_MS = 400;
 const mapStyle = { width: "100%", height: "100%" };
 const FOCUS_ZOOM = 8;
 const EDGE = 24;
@@ -63,23 +64,59 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
   });
   const map = useRef(null);
   const intro = useRef(null);
+  const [mapReady, setMapReady] = useState(false);
+  const lastFittedSignature = useRef(null);
   useEffect(() => () => clearTimeout(intro.current), []);
+  const fitWebFleet = useMemo(
+    () => (list) => {
+      if (!map.current) return;
+      const coords = (list || []).map((v) => v.coordinates).filter(Boolean);
+      if (!coords.length) {
+        map.current.fitBounds(INDIA_BOUNDS, padding(topInset, bottomInset));
+        return;
+      }
+      if (coords.length === 1) {
+        map.current.panTo({ lat: coords[0].latitude, lng: coords[0].longitude });
+        map.current.setZoom(12);
+        return;
+      }
+      const overview = fleetOverview(coords);
+      if (!overview) return;
+      const halfLat = overview.latitudeDelta / 2;
+      const halfLng = overview.longitudeDelta / 2;
+      map.current.fitBounds(
+        {
+          south: overview.latitude - halfLat,
+          north: overview.latitude + halfLat,
+          west: overview.longitude - halfLng,
+          east: overview.longitude + halfLng,
+        },
+        padding(topInset, bottomInset),
+      );
+    },
+    [topInset, bottomInset],
+  );
+  const vehicleSignature = useMemo(
+    () =>
+      vehicles
+        .map((v) => String(v.id))
+        .sort()
+        .join(","),
+    [vehicles],
+  );
+  useEffect(() => {
+    if (!mapReady || !map.current || !vehicles.length) return;
+    if (lastFittedSignature.current === vehicleSignature) return;
+    lastFittedSignature.current = vehicleSignature;
+    clearTimeout(intro.current);
+    intro.current = setTimeout(() => fitWebFleet(vehicles), 150);
+  }, [mapReady, vehicleSignature, vehicles, fitWebFleet]);
   useImperativeHandle(
     ref,
     () => ({
       showIndia: () =>
         map.current?.fitBounds(INDIA_BOUNDS, padding(topInset, bottomInset)),
-      showFleet: () => {
-        if (!map.current || !vehicles.length) return;
-        const bounds = new window.google.maps.LatLngBounds();
-        vehicles.forEach(({ coordinates }) =>
-          bounds.extend({
-            lat: coordinates.latitude,
-            lng: coordinates.longitude,
-          }),
-        );
-        map.current.fitBounds(bounds, padding(topInset, bottomInset));
-      },
+      showFleet: () => fitWebFleet(vehicles),
       focus: ({ coordinates }) => {
         if (!map.current) return;
         map.current.panTo({
@@ -89,7 +126,7 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
         if (map.current.getZoom() < FOCUS_ZOOM) map.current.setZoom(FOCUS_ZOOM);
       },
     }),
-    [vehicles, topInset, bottomInset],
+    [vehicles, topInset, bottomInset, fitWebFleet],
   );
   const message = !key
     ? "Google Maps key is not configured for this web app."
@@ -112,28 +149,18 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
         mapContainerStyle={mapStyle}
         onLoad={(instance) => {
           map.current = instance;
-          instance.fitBounds(INDIA_BOUNDS, padding(topInset, bottomInset));
-          const overview = fleetOverview(
-            vehicles.map((vehicle) => vehicle.coordinates),
-          );
-          if (!overview) return;
-          const half = overview.latitudeDelta / 2;
-          intro.current = setTimeout(
-            () =>
-              map.current?.fitBounds(
-                {
-                  south: overview.latitude - half,
-                  north: overview.latitude + half,
-                  west: overview.longitude - half,
-                  east: overview.longitude + half,
-                },
-                padding(topInset, bottomInset),
-              ),
-            INTRO_DELAY_MS,
-          );
+          setMapReady(true);
+          if (vehicles.length > 0) {
+            lastFittedSignature.current = vehicleSignature;
+            intro.current = setTimeout(() => fitWebFleet(vehicles), 150);
+          } else {
+            lastFittedSignature.current = "";
+            instance.fitBounds(INDIA_BOUNDS, padding(topInset, bottomInset));
+          }
         }}
         onUnmount={() => {
           map.current = null;
+          setMapReady(false);
         }}
         onClick={onClearSelection}
         options={{
