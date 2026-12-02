@@ -1003,18 +1003,24 @@ export function createTelematicsApi({
     },
     async getVehicleDocuments(vehicleId, branchId) {
       const id = typeof vehicleId === 'object' ? vehicleId?.id || vehicleId?._id : vehicleId;
+      if (!id) return [];
       try {
         const res = await client.get(`/vehicles/${encodeURIComponent(id)}/documents`, {
           headers: headersFor(branchId),
         });
-        return res.data?.data || res.data || [];
-      } catch {
+        const raw = res.data?.data?.documents || res.data?.documents || res.data?.data || res.data || [];
+        return Array.isArray(raw) ? raw : [];
+      } catch (err) {
+        if (err.response?.status === 401) throw err;
         try {
-          const res2 = await client.get(`/api/vehicles/${encodeURIComponent(id)}/documents`, {
+          const res2 = await client.get('/documents', {
+            params: { entityType: 'VEHICLE', entityId: id, limit: 100 },
             headers: headersFor(branchId),
           });
-          return res2.data?.data || res2.data || [];
-        } catch {
+          const raw2 = res2.data?.data?.documents || res2.data?.documents || res2.data?.data || res2.data || [];
+          return Array.isArray(raw2) ? raw2 : [];
+        } catch (err2) {
+          if (err2.response?.status === 401) throw err2;
           return [];
         }
       }
@@ -1147,13 +1153,13 @@ export function createTelematicsApi({
       }
       return mapList('/vehicles');
     },
-    async fuelDrivers() {
+    async fuelDrivers(branchId) {
       if (user.role === "FIELD_AGENT") {
         const activeOn = new Date().toISOString();
-        const assignments = await collectPages((page, limit) => get("/driver-vehicle-assignments", { params: { activeOn, page, limit } }));
+        const assignments = await collectPages((page, limit) => get("/driver-vehicle-assignments", { params: { activeOn, page, limit }, headers: headersFor(branchId) }));
         return [...new Map(assignments.filter((row) => row.driverId && typeof row.driverId === "object").map((row) => [recordId(row.driverId), row.driverId])).values()];
       }
-      return collectPages((page, limit) => get("/employees", { params: { role: "DRIVER", page, limit } }));
+      return collectPages((page, limit) => get("/employees", { params: { role: "DRIVER", page, limit }, headers: headersFor(branchId) }));
     },
     async fuelAssignment(vehicleId) {
       const result = rows(await get("/driver-vehicle-assignments", { params: { vehicleId, activeOn: new Date().toISOString() } }));

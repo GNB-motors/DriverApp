@@ -20,6 +20,9 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, BackHeader } from '../../components/ui';
+import { CardListSkeleton } from '../components/SkeletonLoader';
+import { QuickEmptyActions } from '../components/OnboardingEmptyCard';
+import { SearchableTruckPicker } from '../components/SearchableTruckPicker';
 import { useManagerData } from '../context/ManagerDataContext';
 import { useAuth } from '../../context/AuthContext';
 
@@ -46,8 +49,12 @@ function resolveImageUrl(url) {
   ) {
     return clean;
   }
-  const root = API_BASE.replace(/\/v1$/, '');
   const path = clean.startsWith('/') ? clean : `/${clean}`;
+  const origin = API_BASE
+    .replace(/\/app\/v\d+$/, '')
+    .replace(/\/api$/, '')
+    .replace(/\/v\d+$/, '');
+  const root = path.startsWith('/api/') ? origin : API_BASE.replace(/\/v1$/, '');
   return `${root}${path}`;
 }
 
@@ -126,9 +133,11 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
   const { token } = useAuth();
   const { service, branchId, data: managerData } = useManagerData();
 
-  // Active filter
+  // Active filter & Triage deck index (R09)
   const [filter, setFilter] = useState(route?.params?.filter || 'ALL');
   const [showFilterPicker, setShowFilterPicker] = useState(false);
+  const [deckMode, setDeckMode] = useState(true);
+  const [deckIndex, setDeckIndex] = useState(0);
 
   useEffect(() => {
     if (route?.params?.filter) {
@@ -901,115 +910,318 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
   const activePhoto = photoViewer.photos[photoViewer.activeIndex] || null;
 
   return (
-    <View style={s.container}>
+    <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
       <BackHeader
         title="Approvals"
-        subtitle="Review, inspect photos and verify operational approvals"
         onBack={() => navigation?.goBack?.()}
+        right={
+          displayItems.length > 0 ? (
+            <View
+              style={s.viewSwitchTrack}
+              accessibilityRole="tablist"
+              accessibilityLabel="Switch between one-by-one cards and full list"
+            >
+              <TouchableOpacity
+                onPress={() => setDeckMode(true)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: deckMode }}
+                style={[s.viewSwitchOption, deckMode && s.viewSwitchOptionActive]}
+              >
+                <Ionicons
+                  name="albums-outline"
+                  size={14}
+                  color={deckMode ? '#FFFFFF' : '#213EA7'}
+                />
+                <Text
+                  style={[
+                    s.viewSwitchText,
+                    deckMode && s.viewSwitchTextActive,
+                  ]}
+                >
+                  {deckMode && deckIndex < displayItems.length
+                    ? `Card ${deckIndex + 1}/${displayItems.length}`
+                    : 'Cards'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setDeckMode(false)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: !deckMode }}
+                style={[s.viewSwitchOption, !deckMode && s.viewSwitchOptionActive]}
+              >
+                <Ionicons
+                  name="list-outline"
+                  size={14}
+                  color={!deckMode ? '#FFFFFF' : '#213EA7'}
+                />
+                <Text
+                  style={[
+                    s.viewSwitchText,
+                    !deckMode && s.viewSwitchTextActive,
+                  ]}
+                >
+                  List
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null
+        }
       />
 
       <ScrollView
         contentContainerStyle={[s.scrollContent, { paddingBottom: insets.bottom + 32 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadApprovals(true)} />}
       >
-        {/* Context Banner for Driver Bills & Approvals */}
-        {(route?.params?.title || route?.params?.category === 'BILLS') && (
-          <View style={s.contextBanner}>
-            <View style={s.contextBannerHeader}>
-              <View style={s.contextBannerIconWrap}>
-                <Ionicons name="receipt" size={20} color="#7C3AED" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.contextBannerTitle}>
-                  {route?.params?.title || 'Driver Bills & Expense Approvals'}
-                </Text>
-                <Text style={s.contextBannerSubtitle}>
-                  Submitted driver fuel slips, highway toll receipts, repair vouchers and cash advances
-                </Text>
-              </View>
-            </View>
-
-            <View style={s.contextBannerKpiRow}>
-              <View style={s.contextBannerKpiCol}>
-                <Text style={s.contextBannerKpiLabel}>PENDING BILLS</Text>
-                <Text style={s.contextBannerKpiVal}>{counts.total}</Text>
-              </View>
-              <View style={s.contextBannerDivider} />
-              <View style={s.contextBannerKpiCol}>
-                <Text style={s.contextBannerKpiLabel}>TOTAL VALUE</Text>
-                <Text style={s.contextBannerKpiVal}>
-                  ₹{totalBillValue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+        {!deckMode && (
+          <View style={s.filterContainer}>
+            <Text style={s.filterLabel}>Filter Queue:</Text>
+            <TouchableOpacity style={s.filterDropdownBtn} onPress={() => setShowFilterPicker(true)}>
+              <View style={s.filterBtnInner}>
+                <Ionicons
+                  name={FILTER_OPTIONS.find((o) => o.key === filter)?.icon || 'layers-outline'}
+                  size={16}
+                  color="#213EA7"
+                />
+                <Text style={s.filterBtnText}>
+                  {FILTER_OPTIONS.find((o) => o.key === filter)?.label} ({counts.total})
                 </Text>
               </View>
-              <View style={s.contextBannerDivider} />
-              <View style={s.contextBannerKpiCol}>
-                <Text style={s.contextBannerKpiLabel}>WHATSAPP / OFFICE</Text>
-                <Text style={s.contextBannerKpiVal}>{counts.whatsapp + counts.office}</Text>
-              </View>
-            </View>
-          </View>
-        )}
-        {/* Trip Approval Action Bar (visible when Trip Approvals is selected in filter dropdown) */}
-        {filter === 'TRIPS' && (
-          <View style={s.tripApprovalBar}>
-            <TouchableOpacity
-              style={s.tripApprovalBtn}
-              onPress={() => {
-                Alert.alert(
-                  'Trip Authorizations',
-                  'Place and route movement authorizations prevent automated detour warnings for approved stops. You can review and revoke active approvals below.'
-                );
-              }}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="navigate-circle" size={18} color="#FFFFFF" />
-              <Text style={s.tripApprovalBtnText}>+ New Trip Approval</Text>
+              <Ionicons name="chevron-down" size={16} color="#555E74" />
             </TouchableOpacity>
-            <Text style={s.tripApprovalHint}>
-              Authorise a vehicle or driver to visit a place, so an agreed stop is not treated as an unapproved detour.
-            </Text>
           </View>
         )}
-
-        {/* Filter Dropdown Bar */}
-        <View style={s.filterContainer}>
-          <Text style={s.filterLabel}>Filter Queue:</Text>
-          <TouchableOpacity style={s.filterDropdownBtn} onPress={() => setShowFilterPicker(true)}>
-            <View style={s.filterBtnInner}>
-              <Ionicons
-                name={FILTER_OPTIONS.find((o) => o.key === filter)?.icon || 'layers-outline'}
-                size={16}
-                color="#1A56DB"
-              />
-              <Text style={s.filterBtnText}>
-                {FILTER_OPTIONS.find((o) => o.key === filter)?.label}
-                {filter === 'ALL'
-                  ? ` (${counts.total})`
-                  : filter === 'DRIVER' || filter === 'WHATSAPP'
-                  ? ` (${counts.driver ?? counts.whatsapp})`
-                  : filter === 'OFFICE' || filter === 'MANAGER'
-                  ? ` (${counts.office})`
-                  : filter === 'FIELD_AGENT'
-                  ? ` (${counts.fieldAgent})`
-                  : ` (${counts.trips})`}
-              </Text>
-            </View>
-            <Ionicons name="chevron-down" size={16} color="#64748B" />
-          </TouchableOpacity>
-        </View>
 
         {/* Approval Queue Cards */}
         {loading ? (
           <View style={s.loadingBox}>
-            <ActivityIndicator size="large" color="#1A56DB" />
-            <Text style={s.loadingText}>Loading approvals from server…</Text>
+            <CardListSkeleton count={4} showStats statCount={2} />
           </View>
-        ) : displayItems.length === 0 ? (
-          <View style={s.emptyBox}>
-            <Ionicons name="checkmark-circle-outline" size={56} color="#16A34A" />
-            <Text style={s.emptyTitle}>All Caught Up!</Text>
-            <Text style={s.emptySubtitle}>No pending approvals found for the selected filter.</Text>
+        ) : displayItems.length === 0 || (deckMode && deckIndex >= displayItems.length) ? (
+          <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 64, gap: 10 }}>
+            <View
+              style={{
+                width: 72,
+                height: 72,
+                borderRadius: 36,
+                backgroundColor: '#218653',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Ionicons name="checkmark" size={34} color="#FFFFFF" />
+            </View>
+            <Text style={{ fontSize: 22, fontWeight: '800', color: '#171C30' }}>
+              All caught up
+            </Text>
+            <Text style={{ fontSize: 15, color: '#555E74' }}>
+              No bills waiting for you.
+            </Text>
+            <QuickEmptyActions
+              navigation={navigation}
+              onAddFuel={() => setUploadBillModal(true)}
+              style={{ marginTop: 12, width: '100%' }}
+            />
+            {displayItems.length > 0 && (
+              <TouchableOpacity
+                onPress={() => setDeckIndex(0)}
+                style={{
+                  marginTop: 8,
+                  minHeight: 48,
+                  paddingHorizontal: 18,
+                  borderRadius: 14,
+                  backgroundColor: '#EAEEFF',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={{ fontSize: 15, fontWeight: '700', color: '#213EA7' }}>
+                  See them again
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
+        ) : deckMode ? (
+          (() => {
+            const item = displayItems[Math.min(deckIndex, displayItems.length - 1)];
+            const isBusy = actionBusyId === item.id;
+            const checkBg = item.reviewReasons ? '#FBE9EB' : '#E7F4EA';
+            const checkFg = item.reviewReasons ? '#A22532' : '#176040';
+            return (
+              <View style={{ gap: 12 }}>
+                <TouchableOpacity
+                  activeOpacity={0.9}
+                  onPress={() => openPhotoViewer(item, 'BILL')}
+                  style={{
+                    height: 260,
+                    borderRadius: 20,
+                    backgroundColor: '#FFFFFF',
+                    borderWidth: 1,
+                    borderColor: '#E2E6EF',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {item.billPhoto?.url ? (
+                    <Image
+                      source={{
+                        uri: item.billPhoto.url,
+                        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+                      }}
+                      style={{ width: '100%', height: '100%' }}
+                      resizeMode="contain"
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        width: 146,
+                        height: 196,
+                        borderRadius: 10,
+                        backgroundColor: '#F3F3F6',
+                        borderWidth: 1,
+                        borderColor: '#E2E6EF',
+                        padding: 16,
+                        gap: 10,
+                      }}
+                    >
+                      <View style={{ height: 6, borderRadius: 3, backgroundColor: '#A6AFC5' }} />
+                      <View style={{ height: 6, width: '70%', borderRadius: 3, backgroundColor: '#D4D9E6' }} />
+                      <View style={{ height: 6, borderRadius: 3, backgroundColor: '#D4D9E6' }} />
+                      <View style={{ height: 6, width: '50%', borderRadius: 3, backgroundColor: '#A6AFC5' }} />
+                      <View style={{ height: 6, borderRadius: 3, backgroundColor: '#D4D9E6' }} />
+                    </View>
+                  )}
+                </TouchableOpacity>
+
+                <View
+                  style={{
+                    alignSelf: 'flex-start',
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    borderRadius: 99,
+                    backgroundColor: '#EAEEFF',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#213EA7' }}>
+                    {item.categoryLabel}
+                  </Text>
+                </View>
+
+                {item.amount != null && (
+                  <Text style={{ fontSize: 32, fontWeight: '800', color: '#171C30' }}>
+                    ₹{Number(item.amount).toLocaleString('en-IN')}
+                  </Text>
+                )}
+
+                <Text style={{ fontSize: 16, fontWeight: '600', color: '#171C30' }}>
+                  {[
+                    item.litres != null ? `${Number(item.litres).toFixed(0)} L` : null,
+                    item.stationText,
+                  ]
+                    .filter(Boolean)
+                    .join(' at ') || item.categoryLabel}
+                </Text>
+
+                <Text style={{ fontSize: 14, color: '#555E74' }}>
+                  {[item.driverText || item.uploaderText, item.plate].filter(Boolean).join(' · ')}
+                </Text>
+
+                <View style={{ padding: 14, borderRadius: 16, backgroundColor: checkBg, gap: 4 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: checkFg, letterSpacing: 0.6 }}>
+                    WE CHECKED
+                  </Text>
+                  <Text style={{ fontSize: 15, fontWeight: '600', color: '#171C30' }}>
+                    {item.reviewReasons || 'Details match submitted photo and trip record.'}
+                  </Text>
+                </View>
+
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+                  {item.approvalCategory === 'WHATSAPP' || item.approvalCategory === 'FIELD_AGENT' ? (
+                    <>
+                      <TouchableOpacity
+                        disabled={isBusy}
+                        onPress={() => handleOpenReject(item)}
+                        style={{
+                          flex: 1,
+                          minHeight: 54,
+                          borderRadius: 16,
+                          backgroundColor: '#FBE9EB',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Text style={{ fontSize: 16, fontWeight: '700', color: '#A22532' }}>
+                          Reject
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        disabled={isBusy}
+                        onPress={() => handleApprove(item)}
+                        style={{
+                          flex: 2,
+                          minHeight: 54,
+                          borderRadius: 16,
+                          backgroundColor: '#213EA7',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {isBusy ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text style={{ fontSize: 17, fontWeight: '700', color: '#FFFFFF' }}>
+                            Approve
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    </>
+                  ) : item.approvalCategory === 'OFFICE' ? (
+                    <TouchableOpacity
+                      disabled={isBusy}
+                      onPress={() => handleOpenLinkTruck(item)}
+                      style={{
+                        flex: 1,
+                        minHeight: 54,
+                        borderRadius: 16,
+                        backgroundColor: '#213EA7',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Text style={{ fontSize: 16, fontWeight: '700', color: '#FFFFFF' }}>
+                        Confirm & Link Truck
+                      </Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      disabled={isBusy}
+                      onPress={() => handleRevokeTrip(item)}
+                      style={{
+                        flex: 1,
+                        minHeight: 54,
+                        borderRadius: 16,
+                        backgroundColor: '#FBE9EB',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Text style={{ fontSize: 16, fontWeight: '700', color: '#A22532' }}>
+                        Revoke Approval
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                <TouchableOpacity
+                  onPress={() => setDeckIndex((i) => i + 1)}
+                  style={{ minHeight: 40, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: '#555E74' }}>
+                    Skip for now →
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            );
+          })()
         ) : (
           displayItems.map((item, index) => {
             const isBusy = actionBusyId === item.id;
@@ -1529,24 +1741,15 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
           <View style={[s.actionModalCard, { paddingBottom: Math.max(insets.bottom, 24) }]}>
             <Text style={s.modalHeading}>Link Bill to Truck</Text>
             <Text style={s.modalSub}>Select which truck this bill photo belongs to:</Text>
-            <ScrollView style={{ maxHeight: 200, marginVertical: 10 }}>
-              {vehicles.map((v) => {
-                const vId = v.id || v._id;
-                const isSelected = linkTruckModal.vehicleId === vId;
-                return (
-                  <TouchableOpacity
-                    key={vId}
-                    style={[s.truckSelectRow, isSelected && s.truckSelectRowActive]}
-                    onPress={() => setLinkTruckModal((prev) => ({ ...prev, vehicleId: vId }))}
-                  >
-                    <Text style={[s.truckSelectText, isSelected && s.truckSelectTextActive]}>
-                      {v.registrationNumber} {v.model ? `· ${v.model}` : ''}
-                    </Text>
-                    {isSelected && <Ionicons name="checkmark-circle" size={18} color="#1A56DB" />}
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+            <View style={{ marginVertical: 10 }}>
+              <SearchableTruckPicker
+                vehicles={vehicles}
+                selectedId={linkTruckModal.vehicleId}
+                onSelect={(id) => setLinkTruckModal((prev) => ({ ...prev, vehicleId: id }))}
+                placeholder="Select truck to link *"
+                defaultOpen
+              />
+            </View>
             <View style={s.modalBtnRow}>
               <TouchableOpacity
                 style={[s.mBtn, s.mBtnCancel]}
@@ -1575,26 +1778,14 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
 
             <ScrollView contentContainerStyle={{ gap: 12, paddingVertical: 8 }}>
               {/* Vehicle Picker */}
-              <View>
-                <Text style={s.inputLabel}>Vehicle / Truck (Optional for multi-bill):</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexDirection: 'row', marginVertical: 4 }}>
-                  {vehicles.map((v) => {
-                    const vId = v.id || v._id;
-                    const isSelected = selectedTruckId === vId;
-                    return (
-                      <TouchableOpacity
-                        key={vId}
-                        style={[s.pillBtn, isSelected && s.pillBtnActive]}
-                        onPress={() => setSelectedTruckId(isSelected ? '' : vId)}
-                      >
-                        <Text style={[s.pillBtnText, isSelected && s.pillBtnTextActive]}>
-                          {v.registrationNumber}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </View>
+              <SearchableTruckPicker
+                vehicles={vehicles}
+                selectedId={selectedTruckId}
+                onSelect={setSelectedTruckId}
+                label="Vehicle / Truck (Optional for multi-bill):"
+                placeholder="All / Choose truck (optional)"
+                optional
+              />
 
               {/* Fuel Type */}
               <View>
@@ -2077,11 +2268,12 @@ const s = StyleSheet.create({
   photoPillBtn: {
     flex: 1,
     minWidth: 140,
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     borderRadius: 8,
     gap: 6,
   },
@@ -2094,6 +2286,7 @@ const s = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#1A56DB',
+    flexShrink: 1,
   },
   photoPillOdo: {
     backgroundColor: '#FFFBEB',
@@ -2104,22 +2297,25 @@ const s = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#B45309',
+    flexShrink: 1,
   },
 
   // Actions Row
   actionsRow: {
     flexDirection: 'row',
     gap: 10,
-    paddingTop: 6,
+    paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: '#F1F5F9',
   },
   btn: {
     flex: 1,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 11,
+    paddingHorizontal: 12,
     borderRadius: 8,
     gap: 6,
   },
@@ -2435,10 +2631,42 @@ const s = StyleSheet.create({
   },
   mBtn: {
     flex: 1,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
+    paddingHorizontal: 12,
     borderRadius: 8,
+  },
+  viewSwitchTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EAEEFF',
+    borderRadius: 11,
+    padding: 3,
+    gap: 2,
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+  },
+  viewSwitchOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  viewSwitchOptionActive: {
+    backgroundColor: '#213EA7',
+  },
+  viewSwitchText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#213EA7',
+  },
+  viewSwitchTextActive: {
+    color: '#FFFFFF',
   },
   mBtnCancel: {
     backgroundColor: '#F1F5F9',

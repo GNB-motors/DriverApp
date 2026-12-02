@@ -20,6 +20,8 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, BackHeader } from '../../components/ui';
+import { CardListSkeleton } from '../components/SkeletonLoader';
+import { OnboardingEmptyCard } from '../components/OnboardingEmptyCard';
 import { useManagerData } from '../context/ManagerDataContext';
 import { useAuth } from '../../context/AuthContext';
 
@@ -55,15 +57,19 @@ function resolveImageUrl(url) {
   ) {
     return clean;
   }
-  const root = API_BASE.replace(/\/v1$/, '');
   const path = clean.startsWith('/') ? clean : `/${clean}`;
+  const origin = API_BASE
+    .replace(/\/app\/v\d+$/, '')
+    .replace(/\/api$/, '')
+    .replace(/\/v\d+$/, '');
+  const root = path.startsWith('/api/') ? origin : API_BASE.replace(/\/v1$/, '');
   return `${root}${path}`;
 }
 
 export default function FleetDocumentsScreen({ navigation, route = {} }) {
   const insets = useSafeAreaInsets();
   const { token } = useAuth();
-  const { service, branchId, data: managerData } = useManagerData();
+  const { service, branchId, data: managerData, loading: managerLoading } = useManagerData();
 
   // Search & Filter state
   const [search, setSearch] = useState('');
@@ -107,10 +113,14 @@ export default function FleetDocumentsScreen({ navigation, route = {} }) {
   const targetVehicleId = route?.params?.vehicleId;
   const targetPlate = route?.params?.plate;
 
-  // Vehicles list from manager data context
+  const [fallbackVehicles, setFallbackVehicles] = useState([]);
+
+  // Vehicles list from manager data context (with fallback direct fetch)
   const vehicles = useMemo(() => {
-    return Array.isArray(managerData?.vehicles) ? managerData.vehicles : [];
-  }, [managerData]);
+    return Array.isArray(managerData?.vehicles) && managerData.vehicles.length > 0
+      ? managerData.vehicles
+      : fallbackVehicles;
+  }, [managerData, fallbackVehicles]);
 
   // Load all vehicle documents
   const loadDocuments = useCallback(async (isRefresh = false) => {
@@ -121,8 +131,21 @@ export default function FleetDocumentsScreen({ navigation, route = {} }) {
     const bId = branchId === 'all' ? undefined : branchId;
 
     try {
-      const res = await service.listDocuments({ entityType: 'VEHICLE', limit: 200 }, bId);
-      const items = res?.data || res?.items || (Array.isArray(res) ? res : []);
+      const requests = [service.listDocuments({ entityType: 'VEHICLE', limit: 200 }, bId)];
+      if (!managerData?.vehicles?.length && service.vehicleOptions) {
+        requests.push(service.vehicleOptions(1, bId).catch(() => null));
+      }
+      const [res, vehRes] = await Promise.all(requests);
+      if (vehRes?.items?.length) {
+        setFallbackVehicles(vehRes.items);
+      }
+      const items =
+        res?.data?.documents ||
+        res?.documents ||
+        res?.data?.items ||
+        (Array.isArray(res?.data) ? res.data : null) ||
+        res?.items ||
+        (Array.isArray(res) ? res : []);
       setDocuments(Array.isArray(items) ? items : []);
     } catch {
       setDocuments([]);
@@ -130,7 +153,7 @@ export default function FleetDocumentsScreen({ navigation, route = {} }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [service, branchId]);
+  }, [service, branchId, managerData?.vehicles?.length]);
 
   useEffect(() => {
     loadDocuments();
@@ -500,11 +523,36 @@ export default function FleetDocumentsScreen({ navigation, route = {} }) {
     }
   };
 
+  const fixNowList = useMemo(() => {
+    const urgent = [];
+    filteredVehicles.forEach((v) => {
+      if (v.expiredCount > 0 || v.expiringCount > 0 || !v.isFullyCompliant) {
+        (v.docMatrix || []).forEach((d) => {
+          if (d.status === 'EXPIRED' || d.status === 'EXPIRING' || d.status === 'MISSING') {
+            urgent.push({
+              key: `${v.vId}-${d.type}`,
+              vehicle: v,
+              docLabel: d.label || d.type,
+              docType: d.type,
+              isBad: d.status === 'EXPIRED' || d.status === 'MISSING',
+              whenText:
+                d.status === 'EXPIRED'
+                  ? 'Expired'
+                  : d.status === 'EXPIRING'
+                    ? `Ends ${d.expiryDate ? new Date(d.expiryDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'soon'}`
+                    : 'Not uploaded',
+            });
+          }
+        });
+      }
+    });
+    return urgent.slice(0, 8);
+  }, [filteredVehicles]);
+
   return (
-    <View style={s.container}>
+    <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
       <BackHeader
-        title="Fleet Documents"
-        subtitle="Vehicle compliance, registration and permit certificates"
+        title="Truck papers"
         onBack={() => navigation?.goBack?.()}
       />
 
@@ -512,6 +560,62 @@ export default function FleetDocumentsScreen({ navigation, route = {} }) {
         contentContainerStyle={[s.scrollContent, { paddingBottom: insets.bottom + 32 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadDocuments(true)} />}
       >
+        {/* R13 FIX NOW · N urgent cards */}
+        {!loading && fixNowList.length > 0 && (
+          <View style={{ gap: 8 }}>
+            <Text style={{ fontSize: 12, fontWeight: '700', letterSpacing: 0.72, color: '#A22532', paddingHorizontal: 4 }}>
+              FIX NOW · {fixNowList.length}
+            </Text>
+            {fixNowList.map((item) => (
+              <View
+                key={item.key}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
+                  borderRadius: 18,
+                  backgroundColor: '#FFFFFF',
+                  borderWidth: 1,
+                  borderColor: item.isBad ? '#EFC0C6' : '#F3D9A6',
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 15, fontWeight: '700', color: '#171C30' }}>
+                    {item.docLabel} · {item.vehicle.plate}
+                  </Text>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: item.isBad ? '#A22532' : '#725000' }}>
+                    {item.whenText}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() =>
+                    setUploadModal((prev) => ({
+                      ...prev,
+                      open: true,
+                      vehicleId: item.vehicle.vId,
+                      vehiclePlate: item.vehicle.plate,
+                      docType: item.docType || 'INSURANCE',
+                    }))
+                  }
+                  style={{
+                    minHeight: 42,
+                    paddingHorizontal: 14,
+                    borderRadius: 12,
+                    backgroundColor: '#213EA7',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>
+                    Upload
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        )}
+
         {/* Top Compliance Stats Grid */}
         <View style={s.statsGrid}>
           <View style={s.statCard}>
@@ -578,17 +682,22 @@ export default function FleetDocumentsScreen({ navigation, route = {} }) {
         </ScrollView>
 
         {/* Vehicles List */}
-        {loading ? (
-          <View style={s.loadingBox}>
-            <ActivityIndicator size="large" color="#1A56DB" />
-            <Text style={s.loadingText}>Loading vehicle documents from server…</Text>
-          </View>
+        {loading || (managerLoading && !managerData) ? (
+          <CardListSkeleton count={4} showStats statCount={3} />
         ) : filteredVehicles.length === 0 ? (
-          <View style={s.emptyBox}>
-            <Ionicons name="document-text-outline" size={56} color="#94A3B8" />
-            <Text style={s.emptyTitle}>No Vehicles Found</Text>
-            <Text style={s.emptySub}>No trucks match your search or selected filter.</Text>
-          </View>
+          !managerLoading && managerData && vehicles.length === 0 ? (
+            <OnboardingEmptyCard
+              navigation={navigation}
+              missingTrucks
+              missingDrivers={!(managerData?.drivers || []).length}
+            />
+          ) : (
+            <View style={s.emptyBox}>
+              <Ionicons name="document-text-outline" size={56} color="#94A3B8" />
+              <Text style={s.emptyTitle}>No Vehicles Found</Text>
+              <Text style={s.emptySub}>No trucks match your search or selected filter.</Text>
+            </View>
+          )
         ) : (
           filteredVehicles.map((vehicle) => {
             return (
@@ -1167,12 +1276,14 @@ const s = StyleSheet.create({
   },
   filterChip: {
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    minHeight: 38,
     borderRadius: 20,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     marginRight: 8,
+    justifyContent: 'center',
   },
   filterChipActive: {
     backgroundColor: '#1A56DB',
@@ -1496,12 +1607,14 @@ const s = StyleSheet.create({
   },
   docViewBtn: {
     flex: 1,
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     backgroundColor: '#EFF6FF',
-    borderRadius: 6,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: '#BFDBFE',
     gap: 6,
@@ -1510,15 +1623,18 @@ const s = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#1A56DB',
+    flexShrink: 1,
   },
   docReplaceBtn: {
     flex: 1,
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     backgroundColor: '#F1F5F9',
-    borderRadius: 6,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: '#CBD5E1',
     gap: 6,
@@ -1527,6 +1643,7 @@ const s = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: '#475569',
+    flexShrink: 1,
   },
 
   // Missing Box
@@ -1754,9 +1871,12 @@ const s = StyleSheet.create({
   },
   primarySubmitBtn: {
     backgroundColor: '#1A56DB',
-    paddingVertical: 12,
-    borderRadius: 8,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    minHeight: 46,
+    borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
     marginTop: 6,
   },
   primarySubmitText: {

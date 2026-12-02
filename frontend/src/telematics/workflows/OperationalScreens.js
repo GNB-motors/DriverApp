@@ -17,6 +17,7 @@ import DateField from "./DateField";
 import FuelLogFormScreen from "../../screens/driver/fuel/FuelLogFormScreen";
 import DigiLockerVerifyCard from "../../components/DigiLockerVerifyCard";
 import { useLanguage } from "../../context/LanguageContext";
+import { CardListSkeleton } from "../components/SkeletonLoader";
 const labels = {
   fuel: "Fuel history",
   bills: "Workshop bills",
@@ -169,7 +170,7 @@ export function RecordList({ navigation, route }) {
           ]}
         />
       )}
-      {busy && <AppText muted>Loading records…</AppText>}
+      {busy && <CardListSkeleton count={3} />}
       {error && (
         <>
           <AppText color={colors.error}>{error}</AppText>

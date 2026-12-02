@@ -18,6 +18,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import { BackHeader } from '../../components/ui';
+import { CardListSkeleton } from '../components/SkeletonLoader';
+import { OnboardingEmptyCard } from '../components/OnboardingEmptyCard';
 import { useManagerData } from '../context/ManagerDataContext';
 import { pickFromCamera, pickFromGallery } from '../../utils/pickImage';
 
@@ -185,7 +187,7 @@ class ErrorBoundary extends Component {
 // ----------------------------------------------------------------------------
 function DefLedgerContent({ navigation }) {
   const insets = useSafeAreaInsets();
-  const { service, branchId, data: managerData } = useManagerData?.() || {};
+  const { service, branchId, data: managerData, loading: managerLoading } = useManagerData?.() || {};
 
   // Data states
   const [loading, setLoading] = useState(true);
@@ -549,32 +551,38 @@ function DefLedgerContent({ navigation }) {
   };
 
   return (
-    <View style={s.container}>
-      {/* Top Back Header */}
+    <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
+      {/* R27 AdBlue · 30 days Flat Header w/ + Log */}
       <BackHeader
-        title="AdBlue / DEF Ledger"
-        subtitle="Logged purchases, telemetry consumption & sensor reconciliation"
+        title="AdBlue · 30 days"
         onBack={() => navigation.goBack()}
+        right={
+          <TouchableOpacity
+            onPress={() => openLogModal()}
+            style={{
+              minHeight: 40,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              backgroundColor: '#EAEEFF',
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={{ fontSize: 14, fontWeight: '700', color: '#213EA7' }}>
+              + Log
+            </Text>
+          </TouchableOpacity>
+        }
       />
 
-      {/* Action Bar: Log AdBlue, Export CSV & Refresh */}
+      {/* Action Bar: Export CSV & Refresh */}
       <View style={s.topActionBar}>
-        <TouchableOpacity
-          style={s.logAdBluePrimaryBtn}
-          onPress={() => openLogModal()}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="add-circle" size={17} color="#FFFFFF" />
-          <Text style={s.logAdBluePrimaryBtnText}>Log AdBlue</Text>
-        </TouchableOpacity>
-
         <TouchableOpacity
           style={s.exportOutlineBtn}
           onPress={handleExportCSV}
           activeOpacity={0.8}
         >
-          <Ionicons name="share-outline" size={16} color="#1A56DB" />
-          <Text style={s.exportOutlineBtnText}>Export CSV</Text>
+          <Ionicons name="share-outline" size={16} color="#213EA7" />
+          <Text style={[s.exportOutlineBtnText, { color: '#213EA7' }]}>Export CSV</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -582,14 +590,19 @@ function DefLedgerContent({ navigation }) {
           onPress={() => loadData(true)}
           activeOpacity={0.7}
         >
-          <Ionicons name="refresh" size={18} color="#475569" />
+          <Ionicons name="refresh" size={18} color="#555E74" />
         </TouchableOpacity>
       </View>
 
       <ScrollView
         contentContainerStyle={s.scrollContent}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} colors={['#1A56DB']} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} colors={['#213EA7']} />}
       >
+        <View style={{ padding: 14, borderRadius: 14, backgroundColor: '#EAEEFF' }}>
+          <Text style={{ fontSize: 14, fontWeight: '600', color: '#213EA7' }}>
+            Healthy is 3 to 6 L of AdBlue for every 100 L of diesel.
+          </Text>
+        </View>
         {/* KPI Metric Summary Grid */}
         <View style={s.kpiGrid}>
           {/* Card 1: Registered Trucks */}
@@ -695,7 +708,7 @@ function DefLedgerContent({ navigation }) {
 
           {/* Freshness Dropdown Pill */}
           <TouchableOpacity
-            style={[s.filterDropdownPill, { maxWidth: 110 }]}
+            style={[s.filterDropdownPill, { maxWidth: 155 }]}
             onPress={() => setFreshModalOpen(true)}
             activeOpacity={0.8}
           >
@@ -707,20 +720,26 @@ function DefLedgerContent({ navigation }) {
         </View>
 
         {/* Ledger Vehicles List */}
-        {loading ? (
-          <View style={s.centerBox}>
-            <ActivityIndicator size="large" color="#1A56DB" />
-            <Text style={s.loadingText}>Loading fleet DEF consumption ledger...</Text>
-          </View>
+        {loading || (managerLoading && !managerData) ? (
+          <CardListSkeleton count={4} showStats statCount={2} />
         ) : filteredVehicles.length === 0 ? (
-          <View style={s.emptyCard}>
-            <Ionicons name="flask-outline" size={44} color="#94A3B8" />
-            <Text style={s.emptyTitle}>No Vehicles Found</Text>
-            <Text style={s.emptySubtitle}>No trucks matching the selected status or plate query.</Text>
-            <TouchableOpacity style={s.emptyResetBtn} onPress={() => { setSearch(''); setStatusFilter('all'); setFreshFilter('all'); }}>
-              <Text style={s.emptyResetBtnText}>Reset All Filters</Text>
-            </TouchableOpacity>
-          </View>
+          !managerLoading && managerData && rawVehicles.length === 0 && !(managerData?.vehicles || []).length ? (
+            <OnboardingEmptyCard
+              navigation={navigation}
+              missingTrucks
+              missingDrivers={!(managerData?.drivers || []).length}
+              showQuickFuel
+            />
+          ) : (
+            <View style={s.emptyCard}>
+              <Ionicons name="flask-outline" size={44} color="#94A3B8" />
+              <Text style={s.emptyTitle}>No Vehicles Found</Text>
+              <Text style={s.emptySubtitle}>No trucks matching the selected status or plate query.</Text>
+              <TouchableOpacity style={s.emptyResetBtn} onPress={() => { setSearch(''); setStatusFilter('all'); setFreshFilter('all'); }}>
+                <Text style={s.emptyResetBtnText}>Reset All Filters</Text>
+              </TouchableOpacity>
+            </View>
+          )
         ) : (
           filteredVehicles.map((v, index) => {
             const statusCfg = STATUS_CONFIG[v.status] || STATUS_CONFIG.NO_DATA;
@@ -1434,29 +1453,34 @@ const s = StyleSheet.create({
   },
   logAdBluePrimaryBtn: {
     flex: 1,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     backgroundColor: '#1A56DB',
-    paddingVertical: 9,
-    borderRadius: 8,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 10,
   },
   logAdBluePrimaryBtnText: {
     color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 13,
+    flexShrink: 1,
   },
   exportOutlineBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
     backgroundColor: '#EFF6FF',
     borderWidth: 1,
     borderColor: '#BFDBFE',
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    borderRadius: 8,
+    minHeight: 44,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 10,
   },
   exportOutlineBtnText: {
     color: '#1A56DB',
@@ -1571,10 +1595,11 @@ const s = StyleSheet.create({
   filterDropdownPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     backgroundColor: '#EFF6FF',
-    paddingHorizontal: 10,
-    height: 40,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: 42,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#BFDBFE',

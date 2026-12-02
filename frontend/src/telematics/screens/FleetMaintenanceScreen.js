@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import { BackHeader } from '../../components/ui';
+import { CardListSkeleton } from '../components/SkeletonLoader';
 import { useManagerData } from '../context/ManagerDataContext';
 import { pickFromCamera, pickFromGallery } from '../../utils/pickImage';
 
@@ -73,7 +74,20 @@ function formatMoney(amount) {
 
 function formatKm(km) {
   if (km == null || isNaN(km)) return '—';
-  return `${safeFormatNumber(km)} km`;
+  return `${safeFormatNumber(Math.round(Number(km)))} km`;
+}
+
+function formatDueDays(daysUntilDue) {
+  if (daysUntilDue == null || daysUntilDue === '') return 'Projected soon';
+  const num = Number(daysUntilDue);
+  if (!Number.isFinite(num)) return 'Projected soon';
+  const rounded = Math.round(num);
+  if (rounded === 0) return 'Due today';
+  if (rounded < 0) {
+    const abs = Math.abs(rounded);
+    return `${abs} ${abs === 1 ? 'day' : 'days'} overdue`;
+  }
+  return `In ${rounded} ${rounded === 1 ? 'day' : 'days'}`;
 }
 
 function formatDate(dateStr) {
@@ -488,12 +502,27 @@ function FleetMaintenanceContent({ navigation }) {
   const resolvedRepairsCount = (repairRecords || []).filter((r) => r?.status === 'RESOLVED').length;
 
   return (
-    <View style={s.container}>
-      {/* Top Header */}
+    <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
+      {/* R24 Flat Header w/ + Log pill */}
       <BackHeader
-        title="Service & Maintenance"
-        subtitle="Preventive maintenance, service predictions & repairs"
+        title="Service & repairs"
         onBack={() => navigation.goBack()}
+        right={
+          <TouchableOpacity
+            onPress={() => openAddModal('SERVICE')}
+            style={{
+              minHeight: 40,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              backgroundColor: '#EAEEFF',
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={{ fontSize: 14, fontWeight: '700', color: '#213EA7' }}>
+              + Log
+            </Text>
+          </TouchableOpacity>
+        }
       />
 
       {/* 3 Main Tabs */}
@@ -580,10 +609,7 @@ function FleetMaintenanceContent({ navigation }) {
 
             {/* List */}
             {loading ? (
-              <View style={s.centerBox}>
-                <ActivityIndicator size="large" color="#1A56DB" />
-                <Text style={s.loadingText}>Projecting vehicle service intervals...</Text>
-              </View>
+              <CardListSkeleton count={4} />
             ) : filteredUpcoming.length === 0 ? (
               <View style={s.emptyCard}>
                 <Ionicons name="checkmark-done-circle-outline" size={44} color="#16A34A" />
@@ -597,10 +623,10 @@ function FleetMaintenanceContent({ navigation }) {
                 const kmDiff = r?.kmUntilDue;
                 let kmLabel = null;
                 if (kmDiff != null && !isNaN(kmDiff)) {
-                  const numDiff = Number(kmDiff);
-                  kmLabel = numDiff < 0
-                    ? `${safeFormatNumber(Math.abs(numDiff))} km overdue`
-                    : `${safeFormatNumber(numDiff)} km remaining`;
+                  const roundedDiff = Math.round(Number(kmDiff));
+                  kmLabel = roundedDiff < 0
+                    ? `${safeFormatNumber(Math.abs(roundedDiff))} km overdue`
+                    : `${safeFormatNumber(roundedDiff)} km remaining`;
                 }
 
                 return (
@@ -625,11 +651,7 @@ function FleetMaintenanceContent({ navigation }) {
                       <View style={s.dueStatItem}>
                         <Text style={s.dueStatLabel}>SERVICE DUE</Text>
                         <Text style={[s.dueStatVal, { color: risk.color }]}>
-                          {r?.daysUntilDue != null
-                            ? r.daysUntilDue < 0
-                              ? `${Math.abs(r.daysUntilDue)} days overdue`
-                              : `In ${r.daysUntilDue} days`
-                            : 'Projected soon'}
+                          {formatDueDays(r?.daysUntilDue)}
                         </Text>
                       </View>
 
@@ -728,10 +750,7 @@ function FleetMaintenanceContent({ navigation }) {
 
             {/* Service Records List */}
             {loading ? (
-              <View style={s.centerBox}>
-                <ActivityIndicator size="large" color="#1A56DB" />
-                <Text style={s.loadingText}>Loading routine service records...</Text>
-              </View>
+              <CardListSkeleton count={4} />
             ) : filteredServices.length === 0 ? (
               <View style={s.emptyCard}>
                 <Ionicons name="speedometer-outline" size={44} color="#94A3B8" />
@@ -874,10 +893,7 @@ function FleetMaintenanceContent({ navigation }) {
 
             {/* Repair Records List */}
             {loading ? (
-              <View style={s.centerBox}>
-                <ActivityIndicator size="large" color="#1A56DB" />
-                <Text style={s.loadingText}>Loading breakdown & repair tickets...</Text>
-              </View>
+              <CardListSkeleton count={4} />
             ) : filteredRepairs.length === 0 ? (
               <View style={s.emptyCard}>
                 <Ionicons name="build-outline" size={44} color="#94A3B8" />
@@ -1409,19 +1425,21 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
     gap: 8,
   },
   tabButton: {
     flex: 1,
-    flexDirection: 'row',
+    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    paddingVertical: 8,
-    borderRadius: 8,
+    gap: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    minHeight: 54,
+    borderRadius: 10,
     backgroundColor: '#F1F5F9',
   },
   tabButtonActive: {
@@ -1430,9 +1448,11 @@ const s = StyleSheet.create({
     borderColor: '#BFDBFE',
   },
   tabButtonText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
     color: '#64748B',
+    textAlign: 'center',
+    flexShrink: 1,
   },
   tabButtonTextActive: {
     fontWeight: '700',
@@ -1475,11 +1495,13 @@ const s = StyleSheet.create({
   // Action & Filter Bar
   actionFilterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
   },
   searchBox: {
     flex: 1,
+    minWidth: 160,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
@@ -1487,7 +1509,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#CBD5E1',
     paddingHorizontal: 10,
-    height: 40,
+    minHeight: 42,
   },
   searchInput: {
     flex: 1,
@@ -1497,17 +1519,18 @@ const s = StyleSheet.create({
   dropdownPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     backgroundColor: '#EFF6FF',
-    paddingHorizontal: 10,
-    height: 40,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: 42,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#BFDBFE',
-    maxWidth: 130,
+    maxWidth: 175,
   },
   dropdownPillText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '700',
     color: '#1A56DB',
     flexShrink: 1,
@@ -1515,16 +1538,19 @@ const s = StyleSheet.create({
   primaryActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    gap: 5,
     backgroundColor: '#1A56DB',
-    paddingHorizontal: 12,
-    height: 40,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    minHeight: 42,
     borderRadius: 10,
   },
   primaryActionBtnText: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 12.5,
+    fontSize: 13,
+    flexShrink: 1,
   },
 
   // Loading & Empty
@@ -1660,16 +1686,19 @@ const s = StyleSheet.create({
   logServiceBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    gap: 5,
     backgroundColor: '#1A56DB',
-    paddingVertical: 7,
-    paddingHorizontal: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    minHeight: 38,
     borderRadius: 8,
   },
   logServiceBtnText: {
     color: '#FFFFFF',
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
   },
 
   // Record Cards (Tabs 2 & 3)
@@ -1789,16 +1818,19 @@ const s = StyleSheet.create({
   billPreviewBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    gap: 5,
     backgroundColor: '#EFF6FF',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 6,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    minHeight: 34,
+    borderRadius: 8,
   },
   billPreviewBtnText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     color: '#1A56DB',
+    flexShrink: 1,
   },
   noBillText: {
     fontSize: 11,
@@ -1807,21 +1839,28 @@ const s = StyleSheet.create({
   resolveBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    gap: 5,
     backgroundColor: '#16A34A',
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    minHeight: 34,
+    borderRadius: 8,
   },
   resolveBtnText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
   },
   deleteRecordBtn: {
-    padding: 6,
+    padding: 9,
+    minWidth: 34,
+    minHeight: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: '#FEE2E2',
-    borderRadius: 6,
+    borderRadius: 8,
   },
 
   // Modals

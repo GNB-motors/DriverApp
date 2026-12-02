@@ -18,6 +18,8 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, BackHeader } from '../../components/ui';
+import { CardListSkeleton } from '../components/SkeletonLoader';
+import { OnboardingEmptyCard, QuickEmptyActions } from '../components/OnboardingEmptyCard';
 import { useManagerData } from '../context/ManagerDataContext';
 import { useAuth } from '../../context/AuthContext';
 
@@ -103,7 +105,7 @@ const STATUS_CONFIG = {
 export default function FleetTripsScreen({ navigation, route = {} }) {
   const insets = useSafeAreaInsets();
   const { token } = useAuth();
-  const { service, branchId, data: managerData } = useManagerData();
+  const { service, branchId, data: managerData, loading: managerLoading } = useManagerData();
 
   // Search & Filter state
   const targetPlate = route?.params?.plate || '';
@@ -521,20 +523,35 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
   };
 
   return (
-    <View style={s.container}>
-      {/* 1. Header */}
+    <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
+      {/* 1. R11 Header w/ + Add pill */}
       <BackHeader
-        title="Fleet Trips"
-        subtitle="GPS-detected journeys & live routes"
+        title="Trips"
         onBack={() => navigation.goBack()}
         right={
-          <TouchableOpacity
-            style={s.headerRefreshBtn}
-            onPress={() => loadTrips(true)}
-            hitSlop={8}
-          >
-            <Ionicons name="refresh-outline" size={20} color="#1A56DB" />
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <TouchableOpacity
+              onPress={() => setScheduleModalOpen(true)}
+              style={{
+                minHeight: 40,
+                paddingHorizontal: 12,
+                borderRadius: 12,
+                backgroundColor: '#EAEEFF',
+                justifyContent: 'center',
+              }}
+            >
+              <Text style={{ fontSize: 14, fontWeight: '700', color: '#213EA7' }}>
+                + Add
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={s.headerRefreshBtn}
+              onPress={() => loadTrips(true)}
+              hitSlop={8}
+            >
+              <Ionicons name="refresh-outline" size={20} color="#213EA7" />
+            </TouchableOpacity>
+          </View>
         }
       />
 
@@ -717,33 +734,43 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
         </View>
 
         {/* 5. Trip Cards List */}
-        {loading && !refreshing ? (
-          <View style={s.loadingContainer}>
-            <ActivityIndicator size="large" color="#1A56DB" />
-            <Text style={s.loadingText}>Loading trips from server…</Text>
-          </View>
+        {(loading || (managerLoading && !managerData)) && !refreshing ? (
+          <CardListSkeleton count={4} showStats statCount={2} />
         ) : filteredTrips.length === 0 ? (
-          <Card style={s.emptyCard}>
-            <Ionicons name="navigate-outline" size={44} color="#94A3B8" />
-            <Text style={s.emptyTitle}>No Trips Found</Text>
-            <Text style={s.emptySubtitle}>
-              {search
-                ? `No trips matching query "${search}".`
-                : 'No GPS-detected trips recorded in this period.'}
-            </Text>
-            {(search || selectedTab !== 'ALL' || timePreset !== 'ALL_TIME') && (
-              <TouchableOpacity
-                style={s.resetFilterBtn}
-                onPress={() => {
-                  setSearch('');
-                  setSelectedTab('ALL');
-                  setTimePreset('ALL_TIME');
-                }}
-              >
-                <Text style={s.resetFilterText}>Reset Filters</Text>
-              </TouchableOpacity>
-            )}
-          </Card>
+          !managerLoading && managerData && !(managerData?.vehicles || []).length ? (
+            <OnboardingEmptyCard
+              navigation={navigation}
+              missingTrucks
+              missingDrivers={!(managerData?.drivers || []).length}
+              showQuickFuel
+            />
+          ) : (
+            <Card style={s.emptyCard}>
+              <Ionicons name="navigate-outline" size={44} color="#94A3B8" />
+              <Text style={s.emptyTitle}>No Trips Found</Text>
+              <Text style={s.emptySubtitle}>
+                {search
+                  ? `No trips matching query "${search}".`
+                  : 'No GPS-detected trips recorded in this period.'}
+              </Text>
+              {(search || selectedTab !== 'ALL' || timePreset !== 'ALL_TIME') && (
+                <TouchableOpacity
+                  style={s.resetFilterBtn}
+                  onPress={() => {
+                    setSearch('');
+                    setSelectedTab('ALL');
+                    setTimePreset('ALL_TIME');
+                  }}
+                >
+                  <Text style={s.resetFilterText}>Reset Filters</Text>
+                </TouchableOpacity>
+              )}
+              <QuickEmptyActions
+                navigation={navigation}
+                style={{ marginTop: 14, width: '100%' }}
+              />
+            </Card>
+          )
         ) : (
           filteredTrips.map((trip) => {
             const conf = trip.statusConf;
@@ -1255,12 +1282,14 @@ const s = StyleSheet.create({
   },
   scheduleBtn: {
     flex: 1,
+    minHeight: 46,
     backgroundColor: '#1A56DB',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     paddingVertical: 12,
+    paddingHorizontal: 14,
     borderRadius: 10,
     shadowColor: '#1A56DB',
     shadowOpacity: 0.2,
@@ -1272,9 +1301,12 @@ const s = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 13,
+    flexShrink: 1,
+    textAlign: 'center',
   },
   missedTripBtn: {
     flex: 1,
+    minHeight: 46,
     backgroundColor: '#EFF6FF',
     borderWidth: 1,
     borderColor: '#BFDBFE',
@@ -1283,12 +1315,15 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     paddingVertical: 12,
+    paddingHorizontal: 14,
     borderRadius: 10,
   },
   missedTripBtnText: {
     color: '#1A56DB',
     fontWeight: '700',
     fontSize: 13,
+    flexShrink: 1,
+    textAlign: 'center',
   },
 
   // Search
@@ -1698,9 +1733,12 @@ const s = StyleSheet.create({
   },
   primaryModalBtn: {
     backgroundColor: '#1A56DB',
-    paddingVertical: 12,
-    borderRadius: 8,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    minHeight: 46,
+    borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
     marginTop: 8,
   },
   primaryModalBtnText: {

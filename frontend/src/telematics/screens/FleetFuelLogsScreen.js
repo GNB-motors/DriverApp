@@ -20,6 +20,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { Card, BackHeader } from '../../components/ui';
+import { CardListSkeleton } from '../components/SkeletonLoader';
+import { OnboardingEmptyCard, QuickEmptyActions } from '../components/OnboardingEmptyCard';
+import { SearchableTruckPicker } from '../components/SearchableTruckPicker';
 import { useManagerData } from '../context/ManagerDataContext';
 import { useAuth } from '../../context/AuthContext';
 
@@ -119,7 +122,7 @@ const STATUS_CONFIG = {
 export default function FleetFuelLogsScreen({ navigation, route = {} }) {
   const insets = useSafeAreaInsets();
   const { token } = useAuth();
-  const { service, branchId, data: managerData } = useManagerData();
+  const { service, branchId, data: managerData, loading: managerLoading } = useManagerData();
 
   // Search & Filter state
   const [search, setSearch] = useState(route?.params?.plate || '');
@@ -138,7 +141,10 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
     if (route?.params?.plate) {
       setSearch(route.params.plate);
     }
-  }, [route?.params?.statusFilter, route?.params?.filter, route?.params?.fuelType, route?.params?.plate]);
+    if (route?.params?.openUpload) {
+      setUploadBillModal(true);
+    }
+  }, [route?.params?.statusFilter, route?.params?.filter, route?.params?.fuelType, route?.params?.plate, route?.params?.openUpload]);
 
   // Data states
   const [loading, setLoading] = useState(true);
@@ -212,8 +218,9 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
       const items = dataObj?.items || dataObj?.records || (Array.isArray(dataObj) ? dataObj : []);
       const resolved = items.length > 0 ? items : (Array.isArray(managerData?.fuel) && managerData.fuel.length > 0 ? managerData.fuel : []);
       setLogs(resolved);
-      if (dataObj?.meta) {
-        setMeta(dataObj.meta);
+      const resolvedMeta = (!Array.isArray(dataObj) && dataObj?.meta) || res?.meta || null;
+      if (resolvedMeta) {
+        setMeta(resolvedMeta);
       }
     } catch {
       // Fallback to standard fuel-logs if unified encounters error
@@ -317,10 +324,10 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
 
   // Aggregate stats from meta or filtered list
   const stats = useMemo(() => {
-    let spend = meta?.spend || 0;
-    let litres = meta?.litres || 0;
-    let verified = meta?.verified || 0;
-    let flagged = meta?.flagged || 0;
+    let spend = meta?.spend ?? meta?.totalSpendInr ?? 0;
+    let litres = meta?.litres ?? meta?.totalLitres ?? 0;
+    let verified = meta?.verified ?? 0;
+    let flagged = meta?.flagged ?? 0;
 
     if (!spend || !litres) {
       spend = 0;
@@ -566,19 +573,30 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
   };
 
   return (
-    <View style={s.container}>
-      {/* 1. Header */}
+    <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
+      {/* R12 Flat Header w/ + Bill pill */}
       <BackHeader
-        title="Fuel Logs & Mileage"
-        subtitle="Diesel fills, sensor verification & bills"
+        title="Fuel today"
         onBack={() => navigation.goBack()}
         right={
           <TouchableOpacity
-            style={s.headerRefreshBtn}
-            onPress={() => loadFuelLogs(true)}
-            hitSlop={8}
+            onPress={() => {
+              setUploadFiles([]);
+              setUploadError('');
+              setUploadSuccess('');
+              setUploadBillModal(true);
+            }}
+            style={{
+              minHeight: 40,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              backgroundColor: '#EAEEFF',
+              justifyContent: 'center',
+            }}
           >
-            <Ionicons name="refresh-outline" size={20} color="#1A56DB" />
+            <Text style={{ fontSize: 14, fontWeight: '700', color: '#213EA7' }}>
+              + Bill
+            </Text>
           </TouchableOpacity>
         }
       />
@@ -589,6 +607,83 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
           <RefreshControl refreshing={refreshing} onRefresh={() => loadFuelLogs(true)} />
         }
       >
+        <Text style={{ fontSize: 15, color: '#555E74' }}>
+          <Text style={{ fontWeight: '800', color: '#171C30' }}>{formatINR(stats.spend)}</Text> · {formatLitres(stats.litres)} · {normalizedLogs.length} fills
+        </Text>
+
+        {/* R12 IN THE TANK NOW live tank gauge grid */}
+        {vehicles.length > 0 && (
+          <View style={{ gap: 6 }}>
+            <Text style={{ fontSize: 12, fontWeight: '700', letterSpacing: 0.72, color: '#555E74', paddingHorizontal: 4 }}>
+              IN THE TANK NOW
+            </Text>
+            <View
+              style={{
+                borderRadius: 18,
+                backgroundColor: '#FFFFFF',
+                borderWidth: 1,
+                borderColor: '#E2E6EF',
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                gap: 12,
+              }}
+            >
+              {vehicles.slice(0, 6).map((v) => {
+                const litres = v.fuelLitres ?? v.primaryFuelLevel;
+                const pct = v.fuelPercent ?? (Number.isFinite(litres) ? Math.min(100, Math.round(litres / 4)) : 0);
+                const low = Number.isFinite(litres) && litres < 150;
+                return (
+                  <View key={v.id} style={{ width: '47%', gap: 4 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#171C30' }} numberOfLines={1}>
+                        {v.plate}
+                      </Text>
+                      <Text style={{ fontSize: 12.5, color: '#555E74' }}>
+                        {Number.isFinite(litres) ? `${Math.round(litres)} L` : 'offline'}
+                      </Text>
+                    </View>
+                    <View style={{ height: 6, borderRadius: 3, backgroundColor: '#ECEEF3', overflow: 'hidden' }}>
+                      <View
+                        style={{
+                          height: '100%',
+                          borderRadius: 3,
+                          width: `${pct}%`,
+                          backgroundColor: low ? '#B47A00' : '#213EA7',
+                        }}
+                      />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        {/* R12 AdBlue check link row */}
+        <TouchableOpacity
+          onPress={() => navigation.navigate('AdBlue / DEF')}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            minHeight: 54,
+            paddingHorizontal: 16,
+            borderRadius: 18,
+            backgroundColor: '#FFFFFF',
+            borderWidth: 1,
+            borderColor: '#E2E6EF',
+          }}
+        >
+          <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: '#171C30' }}>
+            AdBlue check
+          </Text>
+          <Text style={{ fontSize: 14, fontWeight: '700', color: '#725000' }}>
+            Inspect dosing
+          </Text>
+          <Ionicons name="chevron-forward" size={16} color="#555E74" />
+        </TouchableOpacity>
         {/* Context Banner for Diesel Billed / Fuel Logs */}
         {(fuelTypeFilter === 'DIESEL' || route?.params?.title) && (
           <View style={s.contextBanner}>
@@ -823,33 +918,45 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
         </View>
 
         {/* 6. List / Cards Container */}
-        {loading && !refreshing ? (
-          <View style={s.loadingContainer}>
-            <ActivityIndicator size="large" color="#1A56DB" />
-            <Text style={s.loadingText}>Loading fuel logs from server…</Text>
-          </View>
+        {(loading || (managerLoading && !managerData)) && !refreshing ? (
+          <CardListSkeleton count={4} showStats statCount={3} />
         ) : filteredLogs.length === 0 ? (
-          <Card style={s.emptyCard}>
-            <Ionicons name="water-outline" size={44} color="#94A3B8" />
-            <Text style={s.emptyTitle}>No Fuel Logs Found</Text>
-            <Text style={s.emptySubtitle}>
-              {search
-                ? `No refuel events matching "${search}".`
-                : 'No fuel records exist for the selected filters.'}
-            </Text>
-            {(search || statusFilter !== 'ALL' || fuelTypeFilter !== 'ALL') && (
-              <TouchableOpacity
-                style={s.resetFilterBtn}
-                onPress={() => {
-                  setSearch('');
-                  setStatusFilter('ALL');
-                  setFuelTypeFilter('ALL');
-                }}
-              >
-                <Text style={s.resetFilterText}>Clear Filters</Text>
-              </TouchableOpacity>
-            )}
-          </Card>
+          !managerLoading && managerData && vehicles.length === 0 ? (
+            <OnboardingEmptyCard
+              navigation={navigation}
+              missingTrucks
+              missingDrivers={!(managerData?.drivers || []).length}
+              showQuickFuel
+              onAddFuel={() => setUploadBillModal(true)}
+            />
+          ) : (
+            <Card style={s.emptyCard}>
+              <Ionicons name="water-outline" size={44} color="#94A3B8" />
+              <Text style={s.emptyTitle}>No Fuel Logs Found</Text>
+              <Text style={s.emptySubtitle}>
+                {search
+                  ? `No refuel events matching "${search}".`
+                  : 'No fuel records exist for the selected filters.'}
+              </Text>
+              {(search || statusFilter !== 'ALL' || fuelTypeFilter !== 'ALL') && (
+                <TouchableOpacity
+                  style={s.resetFilterBtn}
+                  onPress={() => {
+                    setSearch('');
+                    setStatusFilter('ALL');
+                    setFuelTypeFilter('ALL');
+                  }}
+                >
+                  <Text style={s.resetFilterText}>Clear Filters</Text>
+                </TouchableOpacity>
+              )}
+              <QuickEmptyActions
+                navigation={navigation}
+                onAddFuel={() => setUploadBillModal(true)}
+                style={{ marginTop: 14, width: '100%' }}
+              />
+            </Card>
+          )
         ) : (
           filteredLogs.map((log) => {
             const conf = log.statusConf;
@@ -1213,26 +1320,14 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
 
             <ScrollView contentContainerStyle={{ gap: 12, paddingVertical: 8 }}>
               {/* Vehicle Picker */}
-              <View>
-                <Text style={s.inputLabel}>Vehicle / Truck (Optional for bulk):</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexDirection: 'row', marginVertical: 4 }}>
-                  {vehicles.map((v) => {
-                    const vId = v.id || v._id;
-                    const isSelected = selectedTruckId === vId;
-                    return (
-                      <TouchableOpacity
-                        key={vId}
-                        style={[s.pillBtn, isSelected && s.pillBtnActive]}
-                        onPress={() => setSelectedTruckId(isSelected ? '' : vId)}
-                      >
-                        <Text style={[s.pillBtnText, isSelected && s.pillBtnTextActive]}>
-                          {v.registrationNumber || v.plate}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </View>
+              <SearchableTruckPicker
+                vehicles={vehicles}
+                selectedId={selectedTruckId}
+                onSelect={setSelectedTruckId}
+                label="Vehicle / Truck (Optional for bulk):"
+                placeholder="All / Choose truck (optional)"
+                optional
+              />
 
               {/* Fuel Type */}
               <View>
@@ -1349,26 +1444,13 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
 
             <ScrollView contentContainerStyle={{ gap: 12, paddingVertical: 8 }}>
               {/* Select Vehicle */}
-              <View>
-                <Text style={s.inputLabel}>Select Vehicle *</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexDirection: 'row', marginVertical: 4 }}>
-                  {vehicles.map((v) => {
-                    const vId = v.id || v._id;
-                    const isSelected = manualForm.vehicleId === vId;
-                    return (
-                      <TouchableOpacity
-                        key={vId}
-                        style={[s.pillBtn, isSelected && s.pillBtnActive]}
-                        onPress={() => setManualForm((p) => ({ ...p, vehicleId: vId }))}
-                      >
-                        <Text style={[s.pillBtnText, isSelected && s.pillBtnTextActive]}>
-                          {v.registrationNumber || v.plate}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </View>
+              <SearchableTruckPicker
+                vehicles={vehicles}
+                selectedId={manualForm.vehicleId}
+                onSelect={(id) => setManualForm((p) => ({ ...p, vehicleId: id }))}
+                label="Select Vehicle *"
+                placeholder="Choose vehicle *"
+              />
 
               {/* Fuel Type & Filling Type */}
               <View style={s.formRow}>
@@ -1677,8 +1759,9 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    minHeight: 38,
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
     borderWidth: 1,
@@ -1997,10 +2080,11 @@ const s = StyleSheet.create({
   inspectDetailBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 6,
+    gap: 4,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    minHeight: 34,
+    borderRadius: 8,
     backgroundColor: '#EFF6FF',
   },
   inspectDetailText: {
@@ -2205,26 +2289,35 @@ const s = StyleSheet.create({
   // Action Row
   actionRow: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: 10,
     marginBottom: 4,
   },
   actionBtn: {
     flex: 1,
+    minWidth: '46%',
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 7,
     paddingVertical: 11,
-    paddingHorizontal: 8,
+    paddingHorizontal: 14,
     borderRadius: 10,
   },
   primaryActionBtn: {
     backgroundColor: '#1A56DB',
+    minWidth: '100%',
+    minHeight: 46,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
   },
   primaryActionText: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 12,
+    fontSize: 13.5,
+    flexShrink: 1,
+    textAlign: 'center',
   },
   handActionBtn: {
     backgroundColor: '#F0FDFA',
@@ -2234,7 +2327,9 @@ const s = StyleSheet.create({
   handActionText: {
     color: '#0D9488',
     fontWeight: '700',
-    fontSize: 12,
+    fontSize: 12.5,
+    flexShrink: 1,
+    textAlign: 'center',
   },
   secondaryActionBtn: {
     backgroundColor: '#EFF6FF',
@@ -2244,7 +2339,9 @@ const s = StyleSheet.create({
   secondaryActionText: {
     color: '#1A56DB',
     fontWeight: '700',
-    fontSize: 12,
+    fontSize: 12.5,
+    flexShrink: 1,
+    textAlign: 'center',
   },
 
   // Action Modals & Bottom Sheets
@@ -2336,6 +2433,8 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 14,
+    paddingHorizontal: 10,
+    minHeight: 74,
     borderRadius: 10,
     backgroundColor: '#EFF6FF',
     borderWidth: 1,
@@ -2344,9 +2443,11 @@ const s = StyleSheet.create({
     gap: 4,
   },
   uploadTileText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
     color: '#1A56DB',
+    textAlign: 'center',
+    flexShrink: 1,
   },
   filesPreviewBox: {
     backgroundColor: '#F8FAFC',
@@ -2383,9 +2484,12 @@ const s = StyleSheet.create({
   },
   primarySubmitBtn: {
     backgroundColor: '#1A56DB',
-    paddingVertical: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    minHeight: 46,
     borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
     marginTop: 6,
   },
   primarySubmitText: {
@@ -2479,10 +2583,12 @@ const s = StyleSheet.create({
   },
   mBtn: {
     flex: 1,
+    minHeight: 44,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 12,
-    borderRadius: 8,
   },
   mBtnCancel: {
     backgroundColor: '#F1F5F9',
