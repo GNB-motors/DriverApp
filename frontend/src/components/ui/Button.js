@@ -78,7 +78,13 @@ export default function Button({
         <View style={styles.content}>
           {icon ? <Ionicons name={icon} size={s.icon} color={v.fg} /> : null}
           {children ?? (
-            <AppText variant={s.text} weight="bold" color={v.fg} center>
+            <AppText
+              variant={s.text}
+              weight="bold"
+              color={v.fg}
+              center
+              style={styles.labelText}
+            >
               {label}
             </AppText>
           )}
@@ -100,6 +106,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
+    paddingHorizontal: spacing.xs,
+    flexShrink: 1,
+  },
+  labelText: {
+    flexShrink: 1,
   },
   pressed: { opacity: 0.85, transform: [{ scale: 0.985 }] },
   disabledFill: {

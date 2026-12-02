@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { View, Pressable, StyleSheet, ActivityIndicator, Alert, Linking, Share, Switch } from 'react-native';
+import { View, Pressable, StyleSheet, Alert, Linking, Share, Switch } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import dayjs from 'dayjs';
 import { AppText, Card, colors, spacing, radius, elevation } from '../../components/ui';
+import { CardListSkeleton } from './SkeletonLoader';
 
 const tones = {
   unknown: { label: 'Status unavailable', color: colors.textMuted, background: colors.background, icon: 'help-circle-outline' },
@@ -505,7 +506,7 @@ export function DutyCard({ driver }) {
   </LinearGradient>;
 }
 export function DataState({ state, onRetry }) {
-  if (state === 'loading') return <Card style={s.state}><ActivityIndicator color={colors.primary} /><AppText muted>Loading your fleet…</AppText></Card>;
+  if (state === 'loading') return <CardListSkeleton count={4} />;
   const error = state === 'error';
   return <Card style={s.state}><View style={s.vehicleIcon}><Ionicons name={error ? 'cloud-offline-outline' : 'file-tray-outline'} size={28} color={colors.primary} /></View><AppText variant="h3">{error ? 'Couldn’t load this view' : 'A clear road ahead'}</AppText><AppText muted center>{error ? 'Try again to reload from the server.' : 'No records are available.'}</AppText>{error && onRetry && <Pressable accessibilityRole="button" onPress={onRetry} style={s.retry}><AppText weight="semibold" color={colors.white}>Try again</AppText></Pressable>}</Card>;
 }

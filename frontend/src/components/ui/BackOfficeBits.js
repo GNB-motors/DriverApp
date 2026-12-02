@@ -188,8 +188,11 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: colors.black },
   chipOff: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   backHeader: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingBottom: 12,
-    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
+    flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 12,
+    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: '#E2E6EF',
   },
-  backBtn: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' },
+  backBtn: {
+    width: 44, height: 44, borderRadius: 14, backgroundColor: colors.surface,
+    borderWidth: 1, borderColor: '#E2E6EF', alignItems: 'center', justifyContent: 'center',
+  },
 });

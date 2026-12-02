@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import { AppText, Button, BackHeader, colors, spacing } from '../../components/ui';
 import Select from '../../components/ui/SelectField';
+import { CardListSkeleton } from './SkeletonLoader';
 
 export function Screen({ navigation, title, subtitle, action, children }) {
   const insets = useSafeAreaInsets();
@@ -40,5 +41,15 @@ export function useRequest(load, dependencies = []) {
   return { data, loading, error, reload: () => setRevision((value) => value + 1) };
 }
 export function RequestState({ request }) {
-  return <>{request.loading && <AppText>Loading…</AppText>}{request.error ? <><AppText accessibilityRole="alert" color={colors.error}>{request.error}</AppText><Button label="Retry" onPress={request.reload} /></> : null}</>;
+  return (
+    <>
+      {request.loading && <CardListSkeleton count={3} />}
+      {request.error ? (
+        <>
+          <AppText accessibilityRole="alert" color={colors.error}>{request.error}</AppText>
+          <Button label="Retry" onPress={request.reload} />
+        </>
+      ) : null}
+    </>
+  );
 }
