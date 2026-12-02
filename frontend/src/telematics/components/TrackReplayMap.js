@@ -50,6 +50,7 @@ export default function TrackReplayMap({
   mode = "trail",
   playhead = null,
   follow = false,
+  follow3D = false,
   satellite = false,
   topInset = 0,
   bottomInset = 0,
@@ -60,8 +61,10 @@ export default function TrackReplayMap({
   const map = useRef(null);
   const region = useRef(null);
   const lastPan = useRef(0);
+  const last3DFrame = useRef(null);
   const [ready, setReady] = useState(false);
   const replay = mode === "replay";
+  const in3D = replay && follow3D && Boolean(playhead);
 
   const first = track?.points?.[0];
   const initialRegion = useMemo(
@@ -76,7 +79,13 @@ export default function TrackReplayMap({
 
   // Fit the whole drive once per track (and whenever the screen asks).
   useEffect(() => {
-    if (!ready || !track?.points?.length) return;
+    if (!ready || in3D) return;
+    if (last3DFrame.current != null) {
+      map.current?.setCamera({ heading: 0, pitch: 0 });
+      last3DFrame.current = null;
+      lastPan.current = Date.now();
+    }
+    if (!track?.points?.length) return;
     const coords = fitCoordinates(track);
     if (coords.length === 1) {
       map.current?.animateToRegion(
@@ -91,13 +100,34 @@ export default function TrackReplayMap({
     });
     // Insets change while the panels lay out; refitting on each would fight the user.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, track, fitRequest]);
+  }, [ready, track, fitRequest, in3D]);
 
   // Follow-cam: pan only when the truck nears the edge of what is visible (web rule).
   useEffect(() => {
-    if (!follow || !replay || !playhead || !ready) return;
-    const r = region.current;
+    if (!ready || !replay || !playhead) return;
     const now = Date.now();
+    const center = { latitude: playhead.latitude, longitude: playhead.longitude };
+    if (in3D) {
+      const entering = last3DFrame.current == null;
+      const move = () => {
+        last3DFrame.current = Date.now();
+        map.current?.animateCamera({
+          center,
+          heading: playhead.heading,
+          pitch: 60,
+          ...(entering ? { zoom: 16, altitude: 450 } : {}),
+        }, { duration: 120 });
+      };
+      const delay = entering ? 0 : 120 - (now - last3DFrame.current);
+      if (delay <= 0) {
+        move();
+        return undefined;
+      }
+      const timer = setTimeout(move, delay);
+      return () => clearTimeout(timer);
+    }
+    if (!follow) return;
+    const r = region.current;
     if (now - lastPan.current < 700) return;
     const near =
       !r ||
@@ -106,10 +136,10 @@ export default function TrackReplayMap({
     if (!near) return;
     lastPan.current = now;
     map.current?.animateCamera(
-      { center: { latitude: playhead.latitude, longitude: playhead.longitude } },
+      { center },
       { duration: 450 },
     );
-  }, [follow, replay, playhead, ready]);
+  }, [follow, in3D, replay, playhead, ready]);
 
   // The base route — memoised so playback frames do not rebuild it.
   const baseLines = useMemo(
@@ -270,7 +300,7 @@ export default function TrackReplayMap({
             refreshKey={playheadMoving ? "moving" : "stopped"}
             coordinate={{ latitude: playhead.latitude, longitude: playhead.longitude }}
             anchor={{ x: 0.5, y: 0.5 }}
-            rotation={playhead.heading || 0}
+            rotation={in3D ? 0 : playhead.heading || 0}
             flat
             zIndex={9999}
           >

@@ -1,5 +1,5 @@
 /* eslint-env browser */
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View, StyleSheet } from "react-native";
 import { GoogleMap, MarkerF, PolylineF, useJsApiLoader } from "@react-google-maps/api";
 import { AppText, Card, colors } from "../../components/ui";
@@ -19,6 +19,15 @@ import {
 const MAX_EVENT_MARKERS = 150;
 const INDIA_CENTER = { lat: 21.2514, lng: 81.6296 };
 const toLatLng = (c) => ({ lat: c.latitude, lng: c.longitude });
+const MAP_OPTIONS = {
+  streetViewControl: false,
+  fullscreenControl: false,
+  mapTypeControl: false,
+  clickableIcons: false,
+  gestureHandling: "greedy",
+  maxZoom: 19,
+};
+const VECTOR_OPTIONS = { ...MAP_OPTIONS, renderingType: "VECTOR" };
 
 /** Google polyline options for a solid, dashed or dotted line. */
 function lineOptions({ color, width, dash }, zIndex, opacity = 0.95) {
@@ -84,6 +93,8 @@ export default function TrackReplayMap({
   playhead = null,
   plate = "",
   follow = false,
+  follow3D = false,
+  on3DUnavailable,
   satellite = false,
   topInset = 0,
   bottomInset = 0,
@@ -94,8 +105,12 @@ export default function TrackReplayMap({
   const key = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || "AIzaSyBTdzCwl2NZxdXjQP9chBV5F7FxKj3triA";
   // Same loader id and key as FleetMap.web, so the two never conflict.
   const { isLoaded, loadError } = useJsApiLoader({ id: "driver-app-google-maps", googleMapsApiKey: key });
-  const map = useRef(null);
+  const [loadedMap, setLoadedMap] = useState(null);
+  const [vectorMap, setVectorMap] = useState(null);
   const replay = mode === "replay";
+  const in3D = replay && follow3D && Boolean(playhead);
+  const map = loadedMap?.in3D === in3D ? loadedMap.instance : null;
+  const first3DFrame = useRef(true);
   // GoogleMap re-applies `center`/`zoom` whenever the prop object changes, so
   // they are pinned to the first render; fit() and follow move the camera.
   const initialCamera = useRef(null);
@@ -106,28 +121,52 @@ export default function TrackReplayMap({
 
   const fit = () => {
     const maps = window.google?.maps;
-    if (!map.current || !maps || !track?.points?.length) return;
+    if (!map || !maps || in3D || !track?.points?.length) return;
     const coords = fitCoordinates(track);
     if (coords.length === 1) {
-      map.current.panTo(toLatLng(coords[0]));
-      map.current.setZoom(15);
+      map.panTo(toLatLng(coords[0]));
+      map.setZoom(15);
       return;
     }
     const bounds = new maps.LatLngBounds();
     coords.forEach((c) => bounds.extend(toLatLng(c)));
-    map.current.fitBounds(bounds, { top: topInset + 30, right: 50, bottom: bottomInset + 30, left: 50 });
+    map.fitBounds(bounds, { top: topInset + 30, right: 50, bottom: bottomInset + 30, left: 50 });
   };
 
   useEffect(() => {
     fit();
     // Insets change while the panels lay out; refitting on each would fight the user.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoaded, track, fitRequest]);
+  }, [map, track, fitRequest, in3D]);
+
+  useEffect(() => {
+    if (!map || !in3D) return undefined;
+    first3DFrame.current = true;
+    const checkRenderer = () => {
+      const renderer = map.getRenderingType?.();
+      if (!map.moveCamera || !renderer || renderer === "RASTER") on3DUnavailable?.();
+      else if (renderer === "VECTOR") setVectorMap(map);
+    };
+    const listener = map.addListener("renderingtype_changed", checkRenderer);
+    checkRenderer();
+    return () => listener.remove();
+  }, [map, in3D, on3DUnavailable]);
+
+  useEffect(() => {
+    if (!map || map !== vectorMap || !playhead || !in3D || map.getRenderingType?.() !== "VECTOR") return;
+    map.moveCamera({
+      center: toLatLng(playhead),
+      heading: playhead.heading,
+      tilt: 60,
+      ...(first3DFrame.current ? { zoom: 16 } : {}),
+    });
+    first3DFrame.current = false;
+  }, [map, vectorMap, playhead, in3D]);
 
   // Follow-cam: pan when the truck nears the edge of the visible box (web rule).
   useEffect(() => {
-    if (!follow || !replay || !playhead || !map.current) return;
-    const box = map.current.getBounds?.();
+    if (!follow || in3D || !replay || !playhead || !map) return;
+    const box = map.getBounds?.();
     if (!box) return;
     const ne = box.getNorthEast();
     const sw = box.getSouthWest();
@@ -135,8 +174,8 @@ export default function TrackReplayMap({
     const lngPad = (ne.lng() - sw.lng()) * 0.15;
     const { latitude: lat, longitude: lng } = playhead;
     if (lat > ne.lat() - latPad || lat < sw.lat() + latPad || lng > ne.lng() - lngPad || lng < sw.lng() + lngPad)
-      map.current.panTo({ lat, lng });
-  }, [follow, replay, playhead]);
+      map.panTo({ lat, lng });
+  }, [follow, in3D, replay, playhead, map]);
 
   const baseLines = useMemo(() => {
     if (!isLoaded) return null;
@@ -166,7 +205,7 @@ export default function TrackReplayMap({
   );
 
   const moving = (playhead?.speedKmh || 0) > 3;
-  const headingBucket = Math.round((playhead?.heading || 0) / 5) * 5;
+  const headingBucket = in3D ? 0 : Math.round((playhead?.heading || 0) / 5) * 5;
   const playheadIcon = useMemo(
     () => (isLoaded ? truckIcon(moving, headingBucket) : undefined),
     [isLoaded, moving, headingBucket],
@@ -193,25 +232,17 @@ export default function TrackReplayMap({
   return (
     <View style={[styles.frame, style]}>
       <GoogleMap
+        key={in3D ? "vector" : "standard"}
         mapContainerStyle={{ width: "100%", height: "100%" }}
         center={initialCamera.current.center}
         zoom={initialCamera.current.zoom}
-        mapTypeId={satellite ? "hybrid" : "roadmap"}
-        onLoad={(instance) => {
-          map.current = instance;
-          fit();
+        mapTypeId={satellite && !in3D ? "hybrid" : "roadmap"}
+        onLoad={(instance) => setLoadedMap({ instance, in3D })}
+        onUnmount={(instance) => {
+          setLoadedMap((current) => current?.instance === instance ? null : current);
+          setVectorMap((current) => current === instance ? null : current);
         }}
-        onUnmount={() => {
-          map.current = null;
-        }}
-        options={{
-          streetViewControl: false,
-          fullscreenControl: false,
-          mapTypeControl: false,
-          clickableIcons: false,
-          gestureHandling: "greedy",
-          maxZoom: 19,
-        }}
+        options={in3D ? VECTOR_OPTIONS : MAP_OPTIONS}
       >
         {baseLines}
         {travelled.map((run) => (

@@ -162,7 +162,7 @@ function Scrubber({ track, playheadMs, onSeek, onScrubStart }) {
   );
 }
 
-function RoundButton({ icon, label, onPress, primary = false, size = 34, active = false }) {
+function RoundButton({ icon, label, onPress, primary = false, size = 34, active = false, showLabel = false }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -172,7 +172,8 @@ function RoundButton({ icon, label, onPress, primary = false, size = 34, active 
       onPress={onPress}
       style={[
         styles.round,
-        { width: size, height: size, borderRadius: size / 2 },
+        { width: showLabel ? undefined : size, height: size, borderRadius: size / 2 },
+        showLabel && styles.labeledRound,
         primary && styles.roundPrimary,
         active && styles.roundActive,
       ]}
@@ -182,6 +183,11 @@ function RoundButton({ icon, label, onPress, primary = false, size = 34, active 
         size={primary ? 24 : 17}
         color={primary || active ? colors.white : colors.text}
       />
+      {showLabel && (
+        <AppText variant="caption" weight="bold" color={active ? colors.white : colors.text}>
+          {label}
+        </AppText>
+      )}
     </Pressable>
   );
 }
@@ -224,6 +230,8 @@ export default function RouteReplayScreen({ navigation, route }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(DEFAULT_SPEED);
   const [follow, setFollow] = useState(true);
+  const [follow3D, setFollow3D] = useState(false);
+  const [cameraNotice, setCameraNotice] = useState(null);
   const [satellite, setSatellite] = useState(false);
   const [fitRequest, setFitRequest] = useState(0);
   const [headerH, setHeaderH] = useState(0);
@@ -359,6 +367,10 @@ export default function RouteReplayScreen({ navigation, route }) {
   const presetShort = RANGE_PRESETS.find((p) => p.key === preset)?.short || "Range";
   const covered = coveredKm(track, playhead);
   const showLegend = mode === "trail" && track && track.kinds.some((k) => k !== "UNKNOWN");
+  const handle3DUnavailable = useCallback(() => {
+    setFollow3D(false);
+    setCameraNotice("3D follow is unavailable on this map.");
+  }, []);
 
   return (
     <View style={styles.screen}>
@@ -372,6 +384,8 @@ export default function RouteReplayScreen({ navigation, route }) {
           playhead={mode === "replay" ? playhead : null}
           plate={plate}
           follow={follow}
+          follow3D={follow3D}
+          on3DUnavailable={handle3DUnavailable}
           satellite={satellite}
           topInset={headerH}
           bottomInset={footerH}
@@ -446,7 +460,10 @@ export default function RouteReplayScreen({ navigation, route }) {
                   style={[styles.modeTab, active && styles.modeTabActive]}
                   onPress={() => {
                     setMode(tab.key);
-                    if (tab.key === "trail") setIsPlaying(false);
+                    if (tab.key === "trail") {
+                      setIsPlaying(false);
+                      setFollow3D(false);
+                    }
                   }}
                 >
                   <Ionicons name={tab.icon} size={14} color={active ? colors.white : "#CBD5E1"} />
@@ -462,7 +479,15 @@ export default function RouteReplayScreen({ navigation, route }) {
 
       {/* 3. Map controls */}
       <View pointerEvents="box-none" style={[styles.controls, { top: headerH + 8, right: insets.right + 12 }]}>
-        <RoundButton icon="scan-outline" label="Fit whole route" size={42} onPress={() => setFitRequest((n) => n + 1)} />
+        <RoundButton
+          icon="scan-outline"
+          label="Fit whole route"
+          size={42}
+          onPress={() => {
+            setFollow3D(false);
+            setFitRequest((n) => n + 1);
+          }}
+        />
         <RoundButton
           icon="layers-outline"
           label={satellite ? "Show map view" : "Show satellite view"}
@@ -470,7 +495,7 @@ export default function RouteReplayScreen({ navigation, route }) {
           active={satellite}
           onPress={() => setSatellite((v) => !v)}
         />
-        {mode === "replay" && (
+        {mode === "replay" && !follow3D && (
           <RoundButton
             icon="locate-outline"
             label={follow ? "Stop following the truck" : "Follow the truck"}
@@ -479,9 +504,29 @@ export default function RouteReplayScreen({ navigation, route }) {
             onPress={() => setFollow((v) => !v)}
           />
         )}
+        {mode === "replay" && hasRoute && (
+          <RoundButton
+            icon="navigate-outline"
+            label="3D follow"
+            showLabel
+            size={42}
+            active={follow3D}
+            onPress={() => {
+              setCameraNotice(null);
+              setFollow3D((value) => !value);
+            }}
+          />
+        )}
         <RoundButton icon="reload" label="Reload route" size={42} onPress={() => setReload((n) => n + 1)} />
       </View>
 
+      {cameraNotice && mode === "replay" && load.status !== "loading" && (
+        <View pointerEvents="none" style={[styles.loadingWrap, { top: headerH + 8 }]}>
+          <View style={styles.loadingPill}>
+            <AppText variant="caption" accessibilityLiveRegion="polite">{cameraNotice}</AppText>
+          </View>
+        </View>
+      )}
       {load.status === "loading" && (
         <View pointerEvents="none" style={[styles.loadingWrap, { top: headerH + 8 }]}>
           <View style={styles.loadingPill}>
@@ -897,7 +942,8 @@ const styles = StyleSheet.create({
   },
   modeTab: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.full },
   modeTabActive: { backgroundColor: "#213EA7" },
-  controls: { position: "absolute", gap: 8, zIndex: 10 },
+  controls: { position: "absolute", alignItems: "flex-end", gap: 8, zIndex: 10 },
+  labeledRound: { flexDirection: "row", gap: 5, paddingHorizontal: 10 },
   round: { backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#E2E6EF", alignItems: "center", justifyContent: "center", ...elevation.sm },
   roundPrimary: { backgroundColor: "#213EA7", borderColor: "#213EA7", ...elevation.md },
   roundActive: { backgroundColor: "#213EA7", borderColor: "#213EA7" },
