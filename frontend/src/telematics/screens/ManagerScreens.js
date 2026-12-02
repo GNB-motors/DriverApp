@@ -48,6 +48,7 @@ import {
 } from '../components';
 import FleetMap from '../components/FleetMap';
 import LiveFleetMap from '../components/LiveFleetMap';
+import VehicleLiveActions from '../components/VehicleLiveActions';
 import SupportCaricature from '../components/SupportCaricature';
 import { CardListSkeleton } from '../components/SkeletonLoader';
 import { OnboardingEmptyCard } from '../components/OnboardingEmptyCard';
@@ -336,7 +337,7 @@ export function ManagerLive({ navigation }) {
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const mapRef = useRef(null);
   const carouselRef = useRef(null);
-  const { data, loading } = useManagerData();
+  const { data, loading, branchId } = useManagerData();
   const [filter, setFilter] = useState('moving');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState(null);
@@ -482,8 +483,8 @@ export function ManagerLive({ navigation }) {
   );
 
   const compactSheetHeight = Math.min(
-    230 + insets.bottom,
-    Math.round(windowHeight * 0.34),
+    (vehicles.length ? 284 : 230) + insets.bottom,
+    Math.round(windowHeight * (vehicles.length ? 0.64 : 0.34)),
   );
   const expandedSheetHeight = Math.min(
     430 + insets.bottom,
@@ -570,6 +571,11 @@ export function ManagerLive({ navigation }) {
           ) : null}
         </Pressable>
 
+        {isSelected && (
+          <View style={s.liveTruckRouteActions}>
+            <VehicleLiveActions key={`${branchId}:${v.id}`} vehicle={v} navigation={navigation} />
+          </View>
+        )}
         {isSelected && !compact ? (
           <View style={s.liveTruckActions}>
             <Pressable
@@ -819,6 +825,7 @@ export function ManagerLive({ navigation }) {
               <FlatList
                 ref={carouselRef}
                 data={vehicles}
+                extraData={selectedId}
                 keyExtractor={(item, idx) => String(item.id || item.plate || idx)}
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -2836,6 +2843,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingBottom: 12,
   },
+  liveTruckRouteActions: { paddingHorizontal: 12, paddingBottom: 8 },
   openTruckBtn: {
     flex: 1,
     minHeight: 44,

@@ -1489,6 +1489,19 @@ export function createTelematicsApi({
      * segments, stops, events, summary }. A backend that has not deployed it
      * (404) falls back to the live breadcrumb trail, mapped to the same shape.
      */
+    async shareVehicleLocation(registrationNumber, branchId) {
+      const { data } = await client.post("/share", {
+        resourceType: "vehicle_location",
+        resource: { registrationNumber },
+        ttlDays: 7,
+        options: { trailHours: 0 },
+      }, { headers: headersFor(branchId) });
+      const { url, expiresAt } = data?.data || {};
+      if (typeof url !== "string" || !/^https?:\/\//i.test(url)) {
+        throw new Error("The location link was not returned. Try again.");
+      }
+      return { url, expiresAt };
+    },
     async getVehicleTrack(registration, { branchId, from, to } = {}) {
       const reg = String(registration || "").replace(/^position:/i, "").trim().toUpperCase();
       if (!reg) throw new Error("Vehicle registration number could not be determined.");

@@ -15,6 +15,7 @@ import {
 import { useManagerData } from "../context/ManagerDataContext";
 import { FreshnessChip, StatusChip } from "../components";
 import LiveFleetMap from "../components/LiveFleetMap";
+import VehicleLiveActions from "../components/VehicleLiveActions";
 import { statusColor } from "../components/liveMap";
 import { mapPoints } from "../components/mapGeometry";
 const STATUSES = ["all", "moving", "stopped", "idling", "offline"];
@@ -39,7 +40,7 @@ function MapButton({ icon, label, active = false, onPress }) {
 }
 export default function FleetMapScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
-  const { data } = useManagerData();
+  const { data, branchId } = useManagerData();
   const map = useRef(null);
   const [filter, setFilter] = useState(route.params?.filter || "all");
   useEffect(() => {
@@ -252,37 +253,7 @@ export default function FleetMapScreen({ navigation, route }) {
               </AppText>
               <FreshnessChip updatedAt={selected.updatedAt} />
             </View>
-            <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
-              <Button
-                label="Play Route"
-                icon="play-circle-outline"
-                style={{ flex: 1 }}
-                onPress={() =>
-                  navigation.navigate("Route replay", {
-                    vehicleId: selected.id,
-                    plate: selected.plate,
-                    vehicle: selected,
-                    mode: "replay",
-                    autoPlay: true,
-                  })
-                }
-              />
-              <Button
-                label="Route History"
-                icon="trail-sign-outline"
-                variant="secondary"
-                style={{ flex: 1 }}
-                onPress={() =>
-                  navigation.navigate("Route replay", {
-                    vehicleId: selected.id,
-                    plate: selected.plate,
-                    vehicle: selected,
-                    mode: "history",
-                    autoPlay: false,
-                  })
-                }
-              />
-            </View>
+            <VehicleLiveActions key={`${branchId}:${selected.id}`} vehicle={selected} navigation={navigation} />
             <Button
               label="View truck details"
               variant="secondary"
