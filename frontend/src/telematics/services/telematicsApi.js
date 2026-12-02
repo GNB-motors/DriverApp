@@ -723,16 +723,38 @@ export function createTelematicsApi({
   // GET /owner-report — the report the web Daily Digest page reads. OWNER and MANAGER
   // (pinned to their branch by the server). Returns { sections: [{ id, state, numbers }] }.
   async function dailyDigest(day, branchId) {
-    const res = await get('/owner-report', { params: { day }, headers: headersFor(branchId) });
+    const res = await get('/owner-report', {
+      params: { day },
+      headers: headersFor(branchId),
+      timeout: 45000,
+    });
     const report = res?.data || res;
     if (!Array.isArray(report?.sections)) throw new Error('Invalid daily report response.');
     return report;
+  }
+  async function fleetViewDigest(date, branchId) {
+    const res = await get('/fleet-view/digest', {
+      params: { date },
+      headers: headersFor(branchId),
+      timeout: 45000,
+    });
+    return res?.data || res;
+  }
+  async function morningBrief(date, branchId) {
+    const res = await get('/owner-value/morning-brief', {
+      params: { date },
+      headers: headersFor(branchId),
+      timeout: 45000,
+    });
+    return res?.data || res;
   }
   return {
     setActiveBranch(id) {
       activeBranch = id && id !== "all" ? String(id) : null;
     },
     dailyDigest,
+    fleetViewDigest,
+    morningBrief,
     async createVehicle(payload, branchId) {
       const clean = cleanBranchId(branchId);
       const body = { ...payload, ...(clean && !payload?.branchId ? { branchId: clean } : {}) };

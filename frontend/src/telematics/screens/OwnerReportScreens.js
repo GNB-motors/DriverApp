@@ -1,8 +1,9 @@
 import { captureKindLabel, captureWarnings } from "../services/documentCapture";
 import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, View } from "react-native";
 import ApprovalsScreen from "./ApprovalsScreen";
 import KhataLedgerScreen from "./KhataLedgerScreen";
+import SimpleTrendsView from "../components/SimpleTrendsView";
 import * as Speech from "expo-speech";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import Select from "../../components/ui/SelectField";
@@ -22,6 +23,7 @@ import { useManagerData } from "../context/ManagerDataContext";
 import { MenuRow } from "./DriverScreens";
 import { FileLink } from "../workflows/OperationalScreens";
 import { Choice, RequestState } from "../components/FormControls";
+import { DashboardSkeleton } from "../components/SkeletonLoader";
 import {
   OwnerScreen as Screen,
   OwnerReportDashboard,
@@ -31,12 +33,8 @@ import useOwnerRequest from "../hooks/useOwnerRequest";
 import useOwnerWrite from "../hooks/useOwnerWrite";
 import {
   yesterday,
-  displayMetric,
   sectionNames,
   reportSpeech,
-  trendSections,
-  trendPointText,
-  comparisonNotes,
 } from "../services/ownerReport";
 
 const RETAKE_REASONS = [
@@ -90,6 +88,23 @@ export function OwnerReport({ navigation, route }) {
   const digest = useOwnerRequest(
     `${key}:${date}:digest`,
     () => service.dailyDigest(date, branch),
+    60000,
+  );
+  // Secondary web digest & morning brief sources (mirrors web DailyDigestPage for accounts
+  // whose metrics come from /fleet-view/digest or /owner-value/morning-brief).
+  const webDigest = useOwnerRequest(
+    `${key}:${date}:web-digest`,
+    async () => {
+      if (!service.fleetViewDigest && !service.morningBrief) return null;
+      const [fleetRes, briefRes] = await Promise.allSettled([
+        service.fleetViewDigest ? service.fleetViewDigest(date, branch) : Promise.resolve(null),
+        service.morningBrief ? service.morningBrief(date, branch) : Promise.resolve(null),
+      ]);
+      return {
+        webDigest: fleetRes.status === 'fulfilled' ? fleetRes.value : null,
+        morningBrief: briefRes.status === 'fulfilled' ? briefRes.value : null,
+      };
+    },
     60000,
   );
   useEffect(() => {
@@ -148,6 +163,7 @@ export function OwnerReport({ navigation, route }) {
       route={route}
       request={request}
       digest={digest}
+      webDigest={webDigest}
       date={date}
       onDateChange={setDate}
       user={user}
@@ -1155,666 +1171,26 @@ export { KhataLedgerScreen };
 export function OwnerTrends({ navigation, route }) {
   const { service, branch, key } = useScope();
   const date = route.params?.date || yesterday();
-  const [modalBreakdown, setModalBreakdown] = useState(null);
-  const [activeMetricKey, setActiveMetricKey] = useState(null);
   const request = useOwnerRequest(`${key}:${date}:trends`, () =>
     service.ownerTrends(date, branch),
   );
-  const data = request.data;
-  if (data?.sections)
-    return (
-      <Screen navigation={navigation} title="Trends and same weekday">
-        <RequestState request={request} />
-
-        {/* Top date range bar */}
-        <View
-          style={{
-            backgroundColor: "#FFFFFF",
-            borderRadius: 16,
-            borderWidth: 1,
-            borderColor: "#E2E8F0",
-            paddingVertical: 14,
-            paddingHorizontal: 16,
-            flexDirection: "row",
-            alignItems: "center",
-            marginBottom: 10,
-            shadowColor: "#000",
-            shadowOffset: { width: 0, height: 1 },
-            shadowOpacity: 0.03,
-            shadowRadius: 4,
-            elevation: 1,
-          }}
-        >
-          <Ionicons
-            name="calendar"
-            size={20}
-            color="#4F46E5"
-            style={{ marginRight: 12 }}
-          />
-          <AppText
-            style={{
-              fontSize: 14,
-              fontWeight: "700",
-              color: "#0F172A",
-              flex: 1,
-            }}
-          >
-            {data.days?.[0]?.date || data.date} to {data.date} IST · selected branch
-          </AppText>
-          <Ionicons name="chevron-down" size={18} color="#0F172A" />
-        </View>
-
-        {/* Notice cards */}
-        {(data.notes || []).map((note, index) => {
-          const isBulb =
-            index === 1 ||
-            note.toLowerCase().includes("average") ||
-            note.toLowerCase().includes("compar");
-          return (
-            <View
-              key={note}
-              style={{
-                backgroundColor: "#F5F3FF",
-                borderRadius: 16,
-                borderWidth: 1,
-                borderColor: "#DDD6FE",
-                padding: 14,
-                flexDirection: "row",
-                alignItems: "center",
-                marginBottom: 10,
-              }}
-            >
-              <View
-                style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 21,
-                  backgroundColor: isBulb ? "#FEF3C7" : "#E0E7FF",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  marginRight: 12,
-                }}
-              >
-                {isBulb ? (
-                  <Ionicons name="bulb" size={22} color="#D97706" />
-                ) : (
-                  <Ionicons name="stats-chart" size={20} color="#4F46E5" />
-                )}
-              </View>
-              <AppText
-                style={{
-                  flex: 1,
-                  fontSize: 12.5,
-                  lineHeight: 18,
-                  color: "#1E293B",
-                }}
-              >
-                {note}
-              </AppText>
-            </View>
-          );
-        })}
-
-        {/* Trend Section Cards */}
-        {trendSections.map((name) => {
-          const section = data.sections[name];
-          if (!section) return null;
-          const isTrips = name === "trips";
-          const isDiesel = name === "diesel";
-          return (
-            <View
-              key={name}
-              style={{
-                backgroundColor: "#FFFFFF",
-                borderRadius: 20,
-                padding: 16,
-                borderWidth: 1,
-                borderColor: "#E2E8F0",
-                marginBottom: 16,
-                elevation: 2,
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 12 }}>
-                <View
-                  style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: 14,
-                    backgroundColor: isTrips
-                      ? "#DBEAFE"
-                      : isDiesel
-                        ? "#D1FAE5"
-                        : name === "expenses"
-                          ? "#FFEDD5"
-                          : "#F1F5F9",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    marginRight: 12,
-                  }}
-                >
-                  {isTrips ? (
-                    <Ionicons name="car" size={22} color="#2563EB" />
-                  ) : isDiesel ? (
-                    <MaterialCommunityIcons
-                      name="gas-station"
-                      size={22}
-                      color="#059669"
-                    />
-                  ) : name === "expenses" ? (
-                    <Ionicons name="receipt" size={20} color="#EA580C" />
-                  ) : (
-                    <Ionicons name="analytics" size={20} color="#475569" />
-                  )}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <AppText
-                    style={{
-                      fontSize: 16,
-                      fontWeight: "800",
-                      color: "#0F172A",
-                    }}
-                  >
-                    {sectionNames[name]}
-                  </AppText>
-                  <AppText variant="caption" muted>
-                    14-day history and weekday baseline
-                  </AppText>
-                </View>
-              </View>
-
-              {section.availability === "unavailable" ? (
-                <AppText muted style={{ marginTop: 8 }}>
-                  {section.reasonCode === "NOT_ENABLED"
-                    ? "Not enabled"
-                    : section.status === "error"
-                      ? "Could not load"
-                      : "Source unavailable"}
-                </AppText>
-              ) : (
-                Object.entries(section.metrics).map(
-                  ([metric, trend], index) => {
-                    const series = Array.isArray(trend?.series) ? trend.series : [];
-                    const todayPoint = series.at(-1) || {};
-                    const weekdayPoint = series.at(-8) || {};
-                    const avgVal = trend?.comparison?.previousSevenDays?.dailyAverage;
-                    const maxVal = Math.max(
-                      ...series.map((p) => Number(p?.value || 0)),
-                      1
-                    );
-
-                    return (
-                      <View key={metric} style={{ marginTop: index > 0 ? 16 : 4 }}>
-                        {/* Metric Title & Today Value */}
-                        <View style={{ backgroundColor: "#F8FAFC", padding: 12, borderRadius: 14, borderWidth: 1, borderColor: "#E2E8F0" }}>
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                            <AppText variant="caption" weight="bold" color="#64748B" style={{ textTransform: "uppercase", letterSpacing: 0.5 }}>
-                              {metric.replace(/([A-Z])/g, " $1")}
-                            </AppText>
-                            <Badge tone="primary" label="Today" />
-                          </View>
-                          <AppText variant="h1" weight="extrabold" color="#0F172A" style={{ marginTop: 2 }}>
-                            {trendPointText(todayPoint, trend.unit)}
-                          </AppText>
-
-                          {/* Comparison Grid */}
-                          <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-                            <View style={{ flex: 1, backgroundColor: "#FFFFFF", padding: 8, borderRadius: 10, borderWidth: 1, borderColor: "#E2E8F0" }}>
-                              <AppText variant="caption" color="#64748B" numberOfLines={1}>
-                                Same weekday ({trend?.comparison?.sameWeekday?.date || '—'})
-                              </AppText>
-                              <AppText variant="small" weight="bold" color="#1E293B">
-                                {trendPointText(weekdayPoint, trend.unit)}
-                              </AppText>
-                            </View>
-
-                            <View style={{ flex: 1, backgroundColor: "#FFFFFF", padding: 8, borderRadius: 10, borderWidth: 1, borderColor: "#E2E8F0" }}>
-                              <AppText variant="caption" color="#64748B" numberOfLines={1}>
-                                7-day average
-                              </AppText>
-                              <AppText variant="small" weight="bold" color="#1E293B">
-                                {displayMetric({ value: avgVal, unit: trend.unit })}
-                              </AppText>
-                            </View>
-                          </View>
-
-                          {/* Visual 14-Day Sparkline Bar Chart */}
-                          <View style={{ marginTop: 12 }}>
-                            <AppText variant="caption" color="#64748B" style={{ marginBottom: 6 }}>
-                              14-Day Performance Timeline:
-                            </AppText>
-                            <View style={{ flexDirection: "row", alignItems: "flex-end", height: 48, gap: 3, paddingVertical: 2 }}>
-                              {series.map((pt, i) => {
-                                const val = Number(pt?.value || 0);
-                                const heightPct = Math.max(10, Math.round((val / maxVal) * 100));
-                                const isCurrent = i === series.length - 1;
-                                return (
-                                  <View key={pt?.date || i} style={{ flex: 1, alignItems: "center", height: "100%", justifyContent: "flex-end" }}>
-                                    <View
-                                      style={{
-                                        width: "100%",
-                                        height: `${heightPct}%`,
-                                        backgroundColor: isCurrent ? colors.primary : pt?.partialDay ? "#CBD5E1" : "#93C5FD",
-                                        borderRadius: 3,
-                                      }}
-                                    />
-                                  </View>
-                                );
-                              })}
-                            </View>
-                            <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
-                              <AppText variant="caption" mono muted style={{ fontSize: 9 }}>{series[0]?.date?.slice(5) || '—'}</AppText>
-                              <AppText variant="caption" mono muted style={{ fontSize: 9 }}>7d ago</AppText>
-                              <AppText variant="caption" mono weight="bold" color={colors.primary} style={{ fontSize: 9 }}>Today</AppText>
-                            </View>
-                          </View>
-                        </View>
-
-                        {comparisonNotes(trend.comparison).map((note) => (
-                          <AppText
-                            key={note}
-                            variant="caption"
-                            color={colors.warning}
-                            style={{ marginTop: 4 }}
-                          >
-                            {note}
-                          </AppText>
-                        ))}
-                      </View>
-                    );
-                  }
-                )
-              )}
-
-              {section.notes.map((note) => (
-                <AppText
-                  key={note}
-                  variant="caption"
-                  muted
-                  style={{ marginTop: 6 }}
-                >
-                  {note}
-                </AppText>
-              ))}
-
-              {section.availability === "available" && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Show 14 days"
-                  onPress={() => {
-                    const metricsKeys = Object.keys(section.metrics || {});
-                    setActiveMetricKey(metricsKeys[0] || null);
-                    setModalBreakdown({
-                      name,
-                      title: sectionNames[name] || name,
-                      section,
-                    });
-                  }}
-                  style={{
-                    backgroundColor: "#EEF2FF",
-                    borderRadius: 999,
-                    paddingVertical: 9,
-                    paddingHorizontal: 18,
-                    alignSelf: "center",
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    marginTop: 14,
-                    gap: 6,
-                    borderWidth: 1,
-                    borderColor: "#C7D2FE",
-                  }}
-                >
-                  <Ionicons name="bar-chart-outline" size={16} color="#4F46E5" />
-                  <AppText
-                    style={{
-                      color: "#4F46E5",
-                      fontWeight: "700",
-                      fontSize: 13,
-                    }}
-                  >
-                    View 14-day daily breakdown
-                  </AppText>
-                  <Ionicons
-                    name="chevron-forward"
-                    size={15}
-                    color="#4F46E5"
-                  />
-                </Pressable>
-              )}
-            </View>
-          );
-        })}
-        {data.notTrended.map((group) => (
-          <AppText key={group.note} variant="caption" muted>
-            {group.sections
-              .map((name) => sectionNames[name] || name)
-              .join(", ")}
-            : {group.note}
-          </AppText>
-        ))}
-
-        {/* 14-Day Breakdown Popup Modal */}
-        <Modal
-          visible={Boolean(modalBreakdown)}
-          animationType="slide"
-          transparent
-          statusBarTranslucent
-          onRequestClose={() => setModalBreakdown(null)}
-        >
-          <View style={trendsStyles.modalBackdrop}>
-            <Pressable
-              style={StyleSheet.absoluteFill}
-              onPress={() => setModalBreakdown(null)}
-            />
-            <View style={trendsStyles.modalContainer}>
-              {/* Top Drag Pill */}
-              <View style={trendsStyles.modalHandle} />
-
-              {/* Header */}
-              <View style={trendsStyles.modalHeader}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <View style={trendsStyles.modalIconBox}>
-                      <Ionicons name="stats-chart" size={18} color="#4F46E5" />
-                    </View>
-                    <AppText variant="bodyStrong" weight="bold" color="#0F172A">
-                      {modalBreakdown?.title}
-                    </AppText>
-                  </View>
-                  <AppText variant="caption" color="#64748B">
-                    14-Day Daily Performance & Audit Log
-                  </AppText>
-                </View>
-                <Pressable
-                  onPress={() => setModalBreakdown(null)}
-                  hitSlop={10}
-                  style={trendsStyles.closeBtn}
-                >
-                  <Ionicons name="close" size={20} color="#64748B" />
-                </Pressable>
-              </View>
-
-              {modalBreakdown && (() => {
-                const metricsEntries = Object.entries(modalBreakdown.section?.metrics || {});
-                const selectedKey = activeMetricKey || metricsEntries[0]?.[0];
-                const selectedTrend = modalBreakdown.section?.metrics?.[selectedKey] || metricsEntries[0]?.[1];
-                const series = Array.isArray(selectedTrend?.series) ? selectedTrend.series : [];
-                const todayPoint = series.at(-1) || {};
-                const weekdayPoint = series.at(-8) || {};
-                const avgVal = selectedTrend?.comparison?.previousSevenDays?.dailyAverage;
-                const reversedSeries = [...series].reverse();
-
-                return (
-                  <>
-                    {/* Metric Selector Tabs (if more than 1 metric in this section) */}
-                    {metricsEntries.length > 1 && (
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
-                        style={{ maxHeight: 42, marginBottom: 10 }}
-                      >
-                        {metricsEntries.map(([mKey]) => {
-                          const isCurrent = selectedKey === mKey;
-                          return (
-                            <Pressable
-                              key={mKey}
-                              onPress={() => setActiveMetricKey(mKey)}
-                              style={[
-                                trendsStyles.metricPill,
-                                isCurrent && trendsStyles.metricPillActive,
-                              ]}
-                            >
-                              <AppText
-                                variant="caption"
-                                weight="bold"
-                                color={isCurrent ? "#FFFFFF" : "#64748B"}
-                              >
-                                {mKey.replace(/([A-Z])/g, " $1")}
-                              </AppText>
-                            </Pressable>
-                          );
-                        })}
-                      </ScrollView>
-                    )}
-
-                    {/* KPI Stat Cards Strip */}
-                    <View style={trendsStyles.statsStrip}>
-                      <View style={trendsStyles.statBox}>
-                        <AppText variant="caption" color="#64748B">Today</AppText>
-                        <AppText variant="small" weight="bold" color="#4F46E5">
-                          {trendPointText(todayPoint, selectedTrend?.unit)}
-                        </AppText>
-                      </View>
-                      <View style={trendsStyles.statDivider} />
-                      <View style={trendsStyles.statBox}>
-                        <AppText variant="caption" color="#64748B">Same Weekday</AppText>
-                        <AppText variant="small" weight="bold" color="#0F172A">
-                          {trendPointText(weekdayPoint, selectedTrend?.unit)}
-                        </AppText>
-                      </View>
-                      <View style={trendsStyles.statDivider} />
-                      <View style={trendsStyles.statBox}>
-                        <AppText variant="caption" color="#64748B">7-Day Avg</AppText>
-                        <AppText variant="small" weight="bold" color="#0F172A">
-                          {displayMetric({ value: avgVal, unit: selectedTrend?.unit })}
-                        </AppText>
-                      </View>
-                    </View>
-
-                    {/* Comparison Notes */}
-                    {comparisonNotes(selectedTrend?.comparison).map((note) => (
-                      <AppText
-                        key={note}
-                        variant="caption"
-                        color={colors.warning}
-                        style={{ marginBottom: 6 }}
-                      >
-                        {note}
-                      </AppText>
-                    ))}
-
-                    {/* Daily Rows List */}
-                    <ScrollView
-                      style={{ maxHeight: 360, marginVertical: 6 }}
-                      showsVerticalScrollIndicator={false}
-                    >
-                      <View style={{ gap: 6 }}>
-                        {reversedSeries.map((point, idx) => {
-                          const isTodayRow = idx === 0;
-                          return (
-                            <View
-                              key={point.date || idx}
-                              style={[
-                                trendsStyles.rowItem,
-                                isTodayRow && trendsStyles.rowItemToday,
-                              ]}
-                            >
-                              <View style={{ gap: 2 }}>
-                                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                                  <AppText
-                                    variant="small"
-                                    weight="bold"
-                                    color={isTodayRow ? "#4F46E5" : "#1E293B"}
-                                  >
-                                    {point.date}
-                                  </AppText>
-                                  {isTodayRow && <Badge tone="primary" label="Today" />}
-                                  {point.partialDay ? (
-                                    <Badge tone="warning" label="Partial day" />
-                                  ) : null}
-                                </View>
-                                <AppText variant="caption" color="#94A3B8" style={{ fontSize: 11 }}>
-                                  {point.rows} rows recorded{point.missingRows ? ` · ${point.missingRows} missing` : ""}
-                                </AppText>
-                              </View>
-
-                              <View style={{ alignItems: "flex-end" }}>
-                                <AppText
-                                  variant="small"
-                                  weight="bold"
-                                  color="#0F172A"
-                                >
-                                  {trendPointText(point, selectedTrend?.unit)}
-                                </AppText>
-                                {point.status === "empty" && (
-                                  <AppText variant="caption" color="#94A3B8" style={{ fontSize: 10 }}>
-                                    No activity
-                                  </AppText>
-                                )}
-                              </View>
-                            </View>
-                          );
-                        })}
-                      </View>
-                    </ScrollView>
-
-                    {/* Close Action Button */}
-                    <Button
-                      label="Done"
-                      variant="primary"
-                      onPress={() => setModalBreakdown(null)}
-                      style={{ marginTop: 10 }}
-                    />
-                  </>
-                );
-              })()}
-            </View>
-          </View>
-        </Modal>
-      </Screen>
-    );
   return (
-    <Screen navigation={navigation} title="Recorded purchase trends">
-      <RequestState request={request} />
-      {data && (
-        <>
-          <AppText>
-            INR · recorded purchase rows only. No rows means no recorded
-            purchases; it does not prove no consumption.
-          </AppText>
-          <AppText>
-            Compare {request.data.comparison.selected} with{" "}
-            {request.data.comparison.sameWeekday}.
-          </AppText>
-          {request.data.series.map((day) => (
-            <Card key={day.date}>
-              <AppText weight="bold">
-                {day.date}
-                {day.partialDay ? " · partial day" : ""}
-              </AppText>
-              {Object.entries(day.values).map(([type, value]) => (
-                <AppText key={type}>
-                  {type}:{" "}
-                  {value.value == null ? "Unavailable" : `₹${value.value}`} ·{" "}
-                  {value.rows} rows · {value.status}
-                </AppText>
-              ))}
-            </Card>
-          ))}
-        </>
+    <Screen
+      navigation={navigation}
+      title="Trends & comparison"
+      subtitle={`${date} · simple daily comparison`}
+    >
+      {request.loading && !request.data ? (
+        <DashboardSkeleton cardCount={3} />
+      ) : (
+        <RequestState request={request} />
       )}
+      {request.data ? (
+        <SimpleTrendsView data={request.data} date={date} />
+      ) : null}
     </Screen>
   );
 }
-
-const trendsStyles = StyleSheet.create({
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.65)",
-    justifyContent: "flex-end",
-  },
-  modalContainer: {
-    backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 28,
-    maxHeight: "85%",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  modalHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "#CBD5E1",
-    alignSelf: "center",
-    marginBottom: 14,
-  },
-  modalHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 12,
-  },
-  modalIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: "#EFF6FF",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "#F1F5F9",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  metricPill: {
-    paddingVertical: 6,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    backgroundColor: "#F1F5F9",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  metricPillActive: {
-    backgroundColor: "#4F46E5",
-    borderColor: "#4F46E5",
-  },
-  statsStrip: {
-    flexDirection: "row",
-    backgroundColor: "#F8FAFC",
-    borderRadius: 14,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    marginBottom: 10,
-  },
-  statBox: {
-    flex: 1,
-    alignItems: "center",
-    gap: 2,
-  },
-  statDivider: {
-    width: 1,
-    backgroundColor: "#E2E8F0",
-    marginVertical: 4,
-  },
-  rowItem: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    backgroundColor: "#F8FAFC",
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  rowItemToday: {
-    backgroundColor: "#EFF6FF",
-    borderColor: "#BFDBFE",
-  },
-});
 
 export function ReportSettings({ navigation }) {
   const { service, branches, key, user } = useScope();

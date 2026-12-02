@@ -5,7 +5,6 @@ import {
   Pressable,
   StyleSheet,
   RefreshControl,
-  ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
@@ -27,6 +26,7 @@ import { useManagerData } from '../context/ManagerDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import useOwnerRequest from '../hooks/useOwnerRequest';
+import { DashboardSkeleton } from '../components/SkeletonLoader';
 import {
   istDay,
   yesterday,
@@ -34,6 +34,7 @@ import {
   reportSpeech,
   hisabTiles,
   adaptWebOwnerReport,
+  buildWebDigestFallback,
 } from '../services/ownerReport';
 
 const money = (v) => `₹${Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
@@ -62,6 +63,21 @@ export default function DailyBusinessReportScreen({ navigation, route }) {
   const digestReq = useOwnerRequest(
     `${key}:${date}:digest`,
     () => service.dailyDigest(date, branch),
+    60000
+  );
+  const webDigestReq = useOwnerRequest(
+    `${key}:${date}:web-digest`,
+    async () => {
+      if (!service.fleetViewDigest && !service.morningBrief) return null;
+      const [fleetRes, briefRes] = await Promise.allSettled([
+        service.fleetViewDigest ? service.fleetViewDigest(date, branch) : Promise.resolve(null),
+        service.morningBrief ? service.morningBrief(date, branch) : Promise.resolve(null),
+      ]);
+      return {
+        webDigest: fleetRes.status === 'fulfilled' ? fleetRes.value : null,
+        morningBrief: briefRes.status === 'fulfilled' ? briefRes.value : null,
+      };
+    },
     60000
   );
 
@@ -105,15 +121,25 @@ export default function DailyBusinessReportScreen({ navigation, route }) {
     }
   }
 
-  // Canonical Hisab Tiles (safe fallback from either digest or daily report)
+  const fallbackDigest = useMemo(
+    () =>
+      buildWebDigestFallback({
+        webDigest: webDigestReq.data?.webDigest || webDigestReq.data,
+        morningBrief: webDigestReq.data?.morningBrief,
+      }),
+    [webDigestReq.data]
+  );
+
+  // Canonical Hisab Tiles (safe fallback from digest, daily report, or fleet-view digest)
   const tiles = useMemo(() => {
-    const reportData = digestReq.data || dailyReq.data;
+    const reportData = digestReq.data || fallbackDigest || dailyReq.data;
     return hisabTiles(reportData, { today: isToday });
-  }, [digestReq.data, dailyReq.data, isToday]);
+  }, [digestReq.data, fallbackDigest, dailyReq.data, isToday]);
 
   // Operational numbers (safely extracts from array or object sections)
   const workNumbers = useMemo(() => {
-    const rawSections = digestReq.data?.sections || dailyReq.data?.sections;
+    const rawSections =
+      digestReq.data?.sections || fallbackDigest?.sections || dailyReq.data?.sections;
     if (Array.isArray(rawSections)) {
       const found = rawSections.find((s) => s?.id === 'yesterdaysWork' || s?.id === 'trips');
       if (found?.numbers) return found.numbers;
@@ -140,7 +166,8 @@ export default function DailyBusinessReportScreen({ navigation, route }) {
 
   // Financial numbers (safely extracts from array or object sections)
   const moneyNumbers = useMemo(() => {
-    const rawSections = digestReq.data?.sections || dailyReq.data?.sections;
+    const rawSections =
+      digestReq.data?.sections || fallbackDigest?.sections || dailyReq.data?.sections;
     if (Array.isArray(rawSections)) {
       const found = rawSections.find((s) => s?.id === 'moneyOut' || s?.id === 'diesel' || s?.id === 'expenses');
       if (found?.numbers) return found.numbers;
@@ -154,11 +181,12 @@ export default function DailyBusinessReportScreen({ navigation, route }) {
       };
     }
     return {};
-  }, [digestReq.data, dailyReq.data]);
+  }, [digestReq.data, fallbackDigest, dailyReq.data]);
 
   const onRefresh = () => {
     dailyReq.reload();
     digestReq.reload();
+    webDigestReq.reload();
   };
 
   const branchesList = Array.isArray(context?.branches) ? context.branches : [];
@@ -229,6 +257,10 @@ export default function DailyBusinessReportScreen({ navigation, route }) {
         </View>
 
         {/* 4 Core Business Tiles (Aaj Ka Hisab) */}
+        {(dailyReq.loading || digestReq.loading) && !dailyReq.data && !digestReq.data && !fallbackDigest ? (
+          <DashboardSkeleton cardCount={3} />
+        ) : (
+        <>
         <View style={s.tilesGrid}>
           {(tiles || []).map((tile) => {
             const valDisplay = tile.value == null
@@ -405,6 +437,8 @@ export default function DailyBusinessReportScreen({ navigation, route }) {
             </Pressable>
           </View>
         </Card>
+        </>
+        )}
       </ScrollView>
     </View>
   );

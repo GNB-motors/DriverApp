@@ -174,6 +174,7 @@ export function adaptWebOwnerReport(webReport) {
   for (const s of sectionsList) {
     if (s?.id) byId[s.id] = s;
   }
+  const fleet = byId.fleetNow?.numbers || {};
   const work = byId.yesterdaysWork?.numbers || {};
   const money = byId.moneyOut?.numbers || {};
   const exceptions = byId.exceptions?.numbers || {};
@@ -181,12 +182,27 @@ export function adaptWebOwnerReport(webReport) {
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const metric = (value, unit) => ({ value, unit });
   const bills = driverBillsInr(money);
+  const fleetTotal =
+    num(fleet.trucks) ??
+    ([fleet.moving, fleet.parked, fleet.dark].every((v) => v == null)
+      ? null
+      : (num(fleet.moving) ?? 0) + (num(fleet.parked) ?? 0) + (num(fleet.dark) ?? 0));
 
   return {
     generatedAt: webReport.generatedAt || new Date().toISOString(),
     sections: {
+      fleet: {
+        status: fleet.moving != null || fleetTotal != null ? 'ok' : 'empty',
+        metrics: {
+          moving: metric(num(fleet.moving), 'trucks'),
+          parked: metric(num(fleet.parked), 'trucks'),
+          offline: metric(num(fleet.dark), 'trucks'),
+          atPlant: metric(num(fleet.atPlant), 'trucks'),
+          total: metric(fleetTotal, 'trucks'),
+        },
+      },
       trips: {
-        status: work.trips != null ? 'ok' : 'empty',
+        status: work.trips != null || work.completedTrips != null ? 'ok' : 'empty',
         metrics: {
           count: metric(num(work.completedTrips), 'records'),
           started: metric(num(work.trips), 'records'),
@@ -200,47 +216,61 @@ export function adaptWebOwnerReport(webReport) {
         },
       },
       diesel: {
-        status: money.dieselBillInr != null ? 'ok' : 'empty',
+        status: money.dieselBillInr != null || money.dieselBillLitres != null ? 'ok' : 'empty',
         metrics: {
           amount: metric(num(money.dieselBillInr), 'INR'),
           litres: metric(num(money.dieselBillLitres), 'L'),
         },
       },
       expenses: {
-        status: bills != null ? 'ok' : 'empty',
+        status: bills != null || money.expensePendingCount != null ? 'ok' : 'empty',
         metrics: {
           amount: metric(bills, 'INR'),
           pending: metric(num(money.expensePendingCount), 'records'),
         },
       },
+      advances: {
+        status: money.advanceInr != null || money.advanceCount != null ? 'ok' : 'empty',
+        metrics: {
+          amount: metric(num(money.advanceInr), 'INR'),
+          count: metric(num(money.advanceCount), 'records'),
+        },
+      },
+      tolls: {
+        status: money.tollInr != null || money.tollCount != null ? 'ok' : 'empty',
+        metrics: {
+          knownSubtotal: metric(num(money.tollInr), 'INR'),
+          count: metric(num(money.tollCount), 'records'),
+        },
+      },
       fuelReviews: {
         status: exceptions.moneyTheft != null ? 'ok' : 'empty',
         metrics: {
-          count: metric(num(exceptions.moneyTheft) ?? 0, 'records'),
+          count: metric(num(exceptions.moneyTheft), 'records'),
         },
       },
       expenseReviews: {
-        status: money.expensePendingCount != null ? 'ok' : 'empty',
+        status: money.expensePendingCount != null || exceptions.papersWaiting != null ? 'ok' : 'empty',
         metrics: {
-          count: metric(num(money.expensePendingCount) ?? num(exceptions.papersWaiting) ?? 0, 'records'),
+          count: metric(num(money.expensePendingCount) ?? num(exceptions.papersWaiting), 'records'),
         },
       },
       documents: {
         status: exceptions.documentsExpiring != null ? 'ok' : 'empty',
         metrics: {
-          count: metric(num(exceptions.documentsExpiring) ?? 0, 'records'),
+          count: metric(num(exceptions.documentsExpiring), 'records'),
         },
       },
       issues: {
         status: exceptions.sos != null ? 'ok' : 'empty',
         metrics: {
-          count: metric(num(exceptions.sos) ?? 0, 'records'),
+          count: metric(num(exceptions.sos), 'records'),
         },
       },
       deviations: {
         status: exceptions.routeDeviations != null ? 'ok' : 'empty',
         metrics: {
-          count: metric(num(exceptions.routeDeviations) ?? 0, 'records'),
+          count: metric(num(exceptions.routeDeviations), 'records'),
         },
       },
       people: {
@@ -251,6 +281,81 @@ export function adaptWebOwnerReport(webReport) {
       },
       ...byId,
     },
+  };
+}
+
+function sectionHasData(section) {
+  if (!section || typeof section !== 'object') return false;
+  if (section.status === 'ok' || section.state === 'ok') {
+    const metrics = Object.values(section.metrics || {});
+    if (metrics.some((m) => m && m.value != null)) return true;
+    const nums = Object.values(section.numbers || {});
+    if (nums.some((v) => typeof v === 'number' && Number.isFinite(v))) return true;
+  }
+  return false;
+}
+
+/**
+ * Merge section maps so empty/unavailable sections from one endpoint never
+ * overwrite populated metrics from another report endpoint.
+ */
+export function mergeReportSections(baseSections = {}, overrideSections = {}) {
+  const merged = { ...(baseSections || {}) };
+  for (const [key, candidate] of Object.entries(overrideSections || {})) {
+    if (!candidate) continue;
+    const existing = merged[key];
+    if (!existing || sectionHasData(candidate) || !sectionHasData(existing)) {
+      merged[key] = candidate;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Synthesizes an owner-report shape from /fleet-view/digest and /owner-value/morning-brief
+ * when /owner-report lacks yesterdaysWork or moneyOut figures.
+ */
+export function buildWebDigestFallback({ webDigest, morningBrief } = {}) {
+  if (!webDigest && !morningBrief) return null;
+  const story = Array.isArray(webDigest?.story) ? webDigest.story : [];
+  const loadedCard = story.find((c) => c?.key === 'loaded');
+  let trips = null;
+  let km = null;
+  if (loadedCard?.status === 'ok' && typeof loadedCard.big === 'string') {
+    const tripMatch = loadedCard.big.match(/([\d,]+)\s*trips?/i);
+    const kmMatch = loadedCard.big.match(/([\d,.]+)\s*km/i);
+    if (tripMatch) trips = Number(tripMatch[1].replace(/,/g, ''));
+    if (kmMatch) km = Number(kmMatch[1].replace(/,/g, ''));
+  }
+  const fuelCard = story.find((c) => c?.key === 'fuel');
+  let dieselLitres = null;
+  if (fuelCard?.status === 'ok' && typeof fuelCard.big === 'string') {
+    const lMatch = fuelCard.big.match(/([\d,.]+)\s*L\b/i);
+    if (lMatch) dieselLitres = Number(lMatch[1].replace(/,/g, ''));
+  }
+  const fuelSection = Array.isArray(morningBrief?.sections)
+    ? morningBrief.sections.find((s) => s?.key === 'fuelOverModel')
+    : null;
+  const hasAny =
+    trips != null || km != null || dieselLitres != null || fuelSection?.rupees != null;
+  if (!hasAny) return null;
+  return {
+    generatedAt: webDigest?.generatedAt || new Date().toISOString(),
+    sections: [
+      {
+        id: 'yesterdaysWork',
+        state: trips != null || km != null ? 'ok' : 'empty',
+        numbers: { trips, km },
+      },
+      {
+        id: 'moneyOut',
+        state: dieselLitres != null ? 'ok' : 'empty',
+        numbers: {
+          dieselBillLitres: dieselLitres,
+          fuelLeakInr: typeof fuelSection?.rupees === 'number' ? fuelSection.rupees : null,
+        },
+      },
+    ],
   };
 }
 export function reportSpeech(report, language = "en") {

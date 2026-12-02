@@ -42,6 +42,8 @@ import {
   sectionNames,
   hisabTiles,
   adaptWebOwnerReport,
+  mergeReportSections,
+  buildWebDigestFallback,
 } from "../services/ownerReport";
 import {
   reportMeta,
@@ -53,13 +55,9 @@ import {
 } from "../services/ownerPresentation";
 import { GNB_LOGO_URI } from "../experience/gnbLogoUri";
 import { useManagerData } from "../context/ManagerDataContext";
-import {
-  FleetTopBar,
-  FleetPulseSection,
-  FleetTodayHighlights,
-  OperationalHubSection,
-  RecentExceptionsSection,
-} from "./FleetDashboardElements";
+import { R, formatInr } from "../theme/redesignTheme";
+import { FlatHeader, SectionLabel } from "./RedesignPrimitives";
+import { DashboardSkeleton } from "./SkeletonLoader";
 
 export function OwnerScreen({ navigation, title, subtitle, action, children }) {
   const insets = useSafeAreaInsets();
@@ -435,6 +433,7 @@ export function OwnerReportDashboard({
   route,
   request,
   digest = null,
+  webDigest = null,
   date,
   onDateChange,
   branchId,
@@ -514,16 +513,29 @@ export function OwnerReportDashboard({
   const isOwner = rawRole === "owner";
 
   const onRefresh = useCallback(async () => {
-    await Promise.allSettled([request.reload(), managerContext?.refresh?.()]);
-  }, [request, managerContext]);
+    await Promise.allSettled([
+      request.reload(),
+      digest?.reload?.(),
+      webDigest?.reload?.(),
+      managerContext?.refresh?.(),
+    ]);
+  }, [request, digest, webDigest, managerContext]);
+
+  const fallbackDigest = useMemo(
+    () =>
+      buildWebDigestFallback({
+        webDigest: webDigest?.data?.webDigest || webDigest?.data,
+        morningBrief: webDigest?.data?.morningBrief,
+      }),
+    [webDigest?.data],
+  );
+
+  const effectiveDigestData = digest?.data || fallbackDigest;
 
   const sections = useMemo(() => {
-    const webAdapted = digest?.data ? adaptWebOwnerReport(digest.data)?.sections : {};
-    return {
-      ...webAdapted,
-      ...(request.data?.sections || {}),
-    };
-  }, [digest?.data, request.data?.sections]);
+    const webAdapted = effectiveDigestData ? adaptWebOwnerReport(effectiveDigestData)?.sections : {};
+    return mergeReportSections(webAdapted, request.data?.sections || {});
+  }, [effectiveDigestData, request.data?.sections]);
 
   const detail = (name) =>
     navigation.navigate("Owner report section", { name, date });
@@ -643,25 +655,143 @@ export function OwnerReportDashboard({
 
   const group = groupSections(sections, tab);
   // Same four boxes as the manager home and the web Daily Digest (GET /owner-report).
-  const highlights = hisabTiles(digest?.data, { today: date === istDay() });
+  const highlights = hisabTiles(effectiveDigestData || request?.data, {
+    today: date === istDay(),
+  });
+
+  const moneySummary = useMemo(() => {
+    const moneyNums = effectiveDigestData?.sections?.find?.((sec) => sec.id === "moneyOut")?.numbers || {};
+    const dieselVal = Number(metricValue(sections.diesel, "amount") ?? moneyNums.dieselBillInr ?? NaN);
+    const repairsVal = Number(metricValue(sections.repairs, "amount") ?? moneyNums.repairInr ?? NaN);
+    const advancesVal = Number(
+      metricValue(sections.advances, "amount") ??
+        moneyNums.advanceInr ??
+        metricValue(sections.expenses, "amount") ??
+        moneyNums.expenseApprovedInr ??
+        NaN,
+    );
+    const tollsVal = Number(
+      metricValue(sections.tolls, "knownSubtotal") ??
+        metricValue(sections.tolls, "amount") ??
+        moneyNums.tollInr ??
+        NaN,
+    );
+    const knownParts = [dieselVal, repairsVal, advancesVal, tollsVal].filter((n) => Number.isFinite(n));
+    const totalSpentVal = knownParts.length ? knownParts.reduce((a, b) => a + b, 0) : null;
+    const tripsCount =
+      highlights.find((h) => h.key === "trips")?.value ??
+      metricValue(sections.trips, "started") ??
+      metricValue(sections.trips, "count") ??
+      null;
+    const kmCount =
+      highlights.find((h) => h.key === "km")?.value ??
+      metricValue(sections.trips, "ladenKm") ??
+      metricValue(sections.distance, "observedKm") ??
+      null;
+
+    return {
+      tripsCount,
+      kmCount,
+      totalSpentVal,
+      rows: [
+        {
+          key: "Diesel",
+          val: Number.isFinite(dieselVal) ? formatInr(dieselVal) : "—",
+          sub: metricValue(sections.diesel, "litres") != null ? `${Math.round(metricValue(sections.diesel, "litres"))} L` : "Fuel slips & bills",
+          hot: false,
+          onPress: () => handleSectionOpen("diesel"),
+        },
+        {
+          key: "Repairs",
+          val: Number.isFinite(repairsVal) ? formatInr(repairsVal) : "—",
+          sub: "Workshop bills",
+          hot: false,
+          onPress: () => navigation.navigate("Maintenance"),
+        },
+        {
+          key: "Advances",
+          val: Number.isFinite(advancesVal) ? formatInr(advancesVal) : "—",
+          sub: highlights.find((h) => h.key === "bills")?.caption || "Advances & driver claims",
+          hot: (metricValue(sections.expenses, "pending") ?? 0) > 0,
+          onPress: () => handleSectionOpen("expenses"),
+        },
+        {
+          key: "Tolls",
+          val: Number.isFinite(tollsVal) ? formatInr(tollsVal) : "—",
+          sub: "Trip crossings",
+          hot: false,
+          onPress: () => navigation.navigate("Fleet trips", { timePreset: "TODAY", date }),
+        },
+      ],
+    };
+  }, [effectiveDigestData, sections, highlights, navigation, date]);
+
+  const dateTitleLabel = useMemo(() => {
+    try {
+      const formatted = new Date(`${date}T12:00:00+05:30`).toLocaleDateString("en-IN", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        timeZone: "Asia/Kolkata",
+      });
+      return date === istDay() ? `${formatted} · so far` : formatted;
+    } catch {
+      return date;
+    }
+  }, [date]);
 
   return (
-    <View style={s.screen}>
+    <View style={[s.screen, { backgroundColor: R.canvas }]}>
       {focused && <StatusBar style="dark" />}
 
-      {/* Top Header */}
-      <FleetTopBar
-        insets={insets}
-        userName={userName}
-        userRole={userRole}
-        showBack={showBack}
-        onBack={() => {
-          if (navigation?.canGoBack?.()) {
-            navigation.goBack();
-          } else {
-            navigation?.navigate?.("More");
-          }
-        }}
+      {/* R10 Flat Header w/ Speaker Button */}
+      <FlatHeader
+        title="Today's report"
+        onBack={() => (navigation?.canGoBack?.() ? navigation.goBack() : navigation?.navigate?.("Home"))}
+        backgroundColor={R.card}
+        borderBottom
+        right={
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {managerContext?.canSwitchBranch !== false && branches.length > 1 ? (
+              <Pressable
+                onPress={() => setBranchOpen(true)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  minHeight: 36,
+                  paddingHorizontal: 10,
+                  borderRadius: 99,
+                  backgroundColor: R.blueTint,
+                }}
+              >
+                <AppText variant="caption" weight="bold" color={R.blue} numberOfLines={1} style={{ maxWidth: 110 }}>
+                  {currentBranchName}
+                </AppText>
+                <Ionicons name="chevron-down" size={12} color={R.blue} />
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={speaking ? onStop : onListen}
+              accessibilityRole="button"
+              accessibilityLabel={speaking ? "Stop reading report" : "Read report out loud"}
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: speaking ? R.blue : R.blueTint,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Ionicons
+                name={speaking ? "stop" : "volume-high-outline"}
+                size={20}
+                color={speaking ? "#FFFFFF" : R.blue}
+              />
+            </Pressable>
+          </View>
+        }
       />
 
       <ScrollView
@@ -676,112 +806,216 @@ export function OwnerReportDashboard({
           <RefreshControl
             refreshing={request.loading && !!request.data}
             onRefresh={onRefresh}
-            tintColor={colors.primary}
+            tintColor={R.blue}
           />
         }
       >
-        {/* Fleet Pulse KPI Bar */}
-        <FleetPulseSection
-          title="Fleet Pulse"
-          branchName={currentBranchName}
-          onOpenBranch={managerContext?.canSwitchBranch === false ? undefined : () => setBranchOpen(true)}
-          movingCount={movingVehicles}
-          idlingCount={idlingVehicles}
-          stoppedCount={stoppedVehicles}
-          offlineCount={offlineVehicles}
-          onDutyCount={driversOnDuty}
-          navigation={navigation}
-        />
-
-        {/* Fleet Today Highlights Bar */}
-        <FleetTodayHighlights
-          totalDistanceToday={totalDistanceToday}
-          onRoadCount={movingVehicles + idlingVehicles}
-          totalVehiclesCount={fleetVehicles.length}
-          exceptionsCount={unreadAlertsCount + lowFuelVehicles.length}
-          hasAlertsOrLowFuel={lowFuelVehicles.length > 0 || unreadAlertsCount > 0}
-        />
-
-        {/* Section: Aaj ka hisab */}
-        <View style={s.sectionWrap}>
-          <View style={s.sectionHeaderBar}>
-            <AppText variant="h2" weight="extrabold" color={colors.text}>
-              Aaj ka hisab
+        {/* Date Stepper Bar (R10) */}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
+          <Pressable
+            onPress={() => onDateChange(shiftDay(date, -1))}
+            accessibilityRole="button"
+            accessibilityLabel="Previous day"
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 12,
+              backgroundColor: R.card,
+              borderWidth: 1,
+              borderColor: R.border,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Ionicons name="chevron-back" size={18} color={R.ink} />
+          </Pressable>
+          <View style={{ flex: 1, alignItems: "center" }}>
+            <AppText variant="body" weight="bold" color={R.ink}>
+              {dateTitleLabel}
             </AppText>
           </View>
-
-          <DateSelector date={date} onChange={onDateChange} />
-
-          {request.error && (
-            <Card variant="outline" style={s.block}>
-              <AppText variant="small" weight="semibold">
-                {request.data
-                  ? "Could not refresh this report"
-                  : "Your report could not load"}
-              </AppText>
-              <AppText variant="small" muted>
-                {request.data
-                  ? "Showing your last loaded figures for this date and branch."
-                  : request.error}
-              </AppText>
-              <Button
-                label="Try again"
-                size="sm"
-                variant="secondary"
-                onPress={request.reload}
-              />
-            </Card>
-          )}
-
-          {date === istDay() && (
-            <View style={s.notice}>
-              <Ionicons name="time-outline" size={16} color={colors.warning} />
-              <AppText variant="caption" color={colors.warning} style={s.grow}>
-                Today is still in progress. Daily totals are partial.
-              </AppText>
-            </View>
-          )}
-
-          {digest?.error ? (
-            <AppText variant="caption" color={colors.error}>
-              {digest.error}
-            </AppText>
-          ) : null}
-          {digest?.loading && !digest?.data ? (
-            <View style={s.grid} accessibilityRole="progressbar" accessibilityLabel="Loading report">
-              {[0, 1, 2, 3].map((i) => (
-                <View key={i} style={[s.skeleton, s.highlight, { height: 110 }]} />
-              ))}
-            </View>
-          ) : (
-            <View style={s.grid}>
-              {highlights.map((tile) => (
-                <Highlight
-                  key={tile.key}
-                  label={tile.label}
-                  icon={tile.icon}
-                  unit={tile.unit}
-                  caption={tile.caption}
-                  value={tile.value}
-                  onPress={() => handleHighlightPress(tile)}
-                />
-              ))}
-            </View>
-          )}
+          <Pressable
+            disabled={date >= istDay()}
+            onPress={() => onDateChange(shiftDay(date, 1))}
+            accessibilityRole="button"
+            accessibilityLabel="Next day"
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 12,
+              backgroundColor: R.card,
+              borderWidth: 1,
+              borderColor: R.border,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: date >= istDay() ? 0.45 : 1,
+            }}
+          >
+            <Ionicons name="chevron-forward" size={18} color={R.ink} />
+          </Pressable>
         </View>
 
-        {/* Section: Operational Hub */}
-        <View style={s.sectionWrap}>
-          <OperationalHubSection navigation={navigation} />
+        {speechError ? (
+          <AppText variant="caption" color={R.amberInk}>
+            {speechError}
+          </AppText>
+        ) : null}
 
-          {/* Recent Exceptions */}
-          <RecentExceptionsSection
-            alerts={recentAlerts}
-            unacknowledgedCount={unreadAlertsCount}
-            navigation={navigation}
-            onViewAll={() => navigation.navigate("Alerts")}
-            onSelectAlert={() => navigation.navigate("Alerts")}
-          />
+        {(request.loading || digest?.loading) && !request.data && !digest?.data && !fallbackDigest ? (
+          <View style={{ marginTop: 12 }}>
+            <DashboardSkeleton cardCount={3} />
+          </View>
+        ) : (
+        <>
+        {/* 3 KPI Tiles: trips | loaded km | spent (R10) */}
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+          <View style={{ flex: 1, paddingVertical: 12, paddingHorizontal: 6, borderRadius: 16, backgroundColor: R.card, borderWidth: 1, borderColor: R.border, alignItems: "center" }}>
+            <AppText variant="h2" weight="extrabold" color={R.ink}>
+              {moneySummary.tripsCount ?? "—"}
+            </AppText>
+            <AppText variant="caption" color={R.muted}>
+              trips
+            </AppText>
+          </View>
+          <View style={{ flex: 1, paddingVertical: 12, paddingHorizontal: 6, borderRadius: 16, backgroundColor: R.card, borderWidth: 1, borderColor: R.border, alignItems: "center" }}>
+            <AppText variant="h2" weight="extrabold" color={R.ink}>
+              {moneySummary.kmCount != null ? Math.round(moneySummary.kmCount).toLocaleString("en-IN") : "—"}
+            </AppText>
+            <AppText variant="caption" color={R.muted}>
+              loaded km
+            </AppText>
+          </View>
+          <View style={{ flex: 1, paddingVertical: 12, paddingHorizontal: 6, borderRadius: 16, backgroundColor: R.card, borderWidth: 1, borderColor: R.border, alignItems: "center" }}>
+            <AppText variant="h2" weight="extrabold" color={R.ink}>
+              {moneySummary.totalSpentVal != null ? formatInr(moneySummary.totalSpentVal, true) : "—"}
+            </AppText>
+            <AppText variant="caption" color={R.muted}>
+              spent
+            </AppText>
+          </View>
+        </View>
+
+        {/* WHERE THE MONEY WENT (R10) */}
+        <View style={{ borderRadius: 18, backgroundColor: R.card, borderWidth: 1, borderColor: R.border, overflow: "hidden", marginTop: 12 }}>
+          <SectionLabel title="WHERE THE MONEY WENT" style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6 }} />
+          {moneySummary.rows.map((m) => (
+            <Pressable
+              key={m.key}
+              onPress={m.onPress}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                minHeight: 52,
+                paddingHorizontal: 16,
+                borderTopWidth: 1,
+                borderTopColor: R.border,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <AppText variant="body" weight="semibold" color={R.ink}>
+                  {m.key}
+                </AppText>
+                <AppText variant="caption" color={m.hot ? R.amberInk : R.muted}>
+                  {m.sub}
+                </AppText>
+              </View>
+              <AppText variant="body" weight="bold" color={R.ink}>
+                {m.val}
+              </AppText>
+            </Pressable>
+          ))}
+        </View>
+
+        {/* BY TRUCK (R10) */}
+        {fleetVehicles.length > 0 ? (
+          <View style={{ borderRadius: 18, backgroundColor: R.card, borderWidth: 1, borderColor: R.border, overflow: "hidden", marginTop: 12 }}>
+            <SectionLabel title="BY TRUCK" style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6 }} />
+            {fleetVehicles.slice(0, 8).map((v) => {
+              const vTrips = (managerContext?.data?.trips || []).filter((t) => t.vehicleId === v.id).length;
+              const isMoving = v.status === "moving";
+              const isLongStop = v.status === "stopped" && (v.silentForMin || 0) >= 30;
+              const stLabel = isMoving ? "On road" : isLongStop ? "Long stop" : v.status === "offline" ? "Offline" : "Resting";
+              const stColor = isMoving ? R.greenInk : isLongStop ? R.redInk : R.muted;
+              return (
+                <Pressable
+                  key={v.id}
+                  onPress={() => navigation.navigate("Vehicle detail", { id: v.id })}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    minHeight: 44,
+                    paddingHorizontal: 16,
+                    borderTopWidth: 1,
+                    borderTopColor: R.border,
+                  }}
+                >
+                  <AppText variant="small" weight="bold" color={R.ink} style={{ flex: 1 }}>
+                    {v.plate}
+                  </AppText>
+                  <AppText variant="caption" color={R.muted}>
+                    {vTrips} {vTrips === 1 ? "trip" : "trips"}
+                  </AppText>
+                  <AppText variant="caption" weight="bold" color={stColor} style={{ width: 72, textAlign: "right" }}>
+                    {stLabel}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {/* Compare with a normal day & Driver khata links (R10) */}
+        <View style={{ borderRadius: 18, backgroundColor: R.card, borderWidth: 1, borderColor: R.border, overflow: "hidden", marginTop: 12 }}>
+          <Pressable
+            onPress={() => navigation.navigate("Owner trends", { date })}
+            style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 54, paddingHorizontal: 16 }}
+          >
+            <View style={{ flex: 1 }}>
+              <AppText variant="body" weight="semibold" color={R.ink}>
+                Compare with a normal day
+              </AppText>
+              <AppText variant="caption" color={R.muted}>
+                Today vs 7-day average
+              </AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={R.muted} />
+          </Pressable>
+          <Pressable
+            onPress={() => navigation.navigate("Khata ledger")}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              minHeight: 54,
+              paddingHorizontal: 16,
+              borderTopWidth: 1,
+              borderTopColor: R.border,
+            }}
+          >
+            <AppText variant="body" weight="semibold" color={R.ink} style={{ flex: 1 }}>
+              Driver khata
+            </AppText>
+            <Ionicons name="chevron-forward" size={16} color={R.muted} />
+          </Pressable>
+        </View>
+        </>
+        )}
+
+        {/* Detailed date selector + Error / Section Drilldowns kept below */}
+        <View style={s.sectionWrap}>
+          {request.error ? (
+            <Card variant="outline" style={s.block}>
+              <AppText variant="small" weight="semibold">
+                {request.data ? "Could not refresh this report" : "Your report could not load"}
+              </AppText>
+              <AppText variant="small" muted>
+                {request.data ? "Showing your last loaded figures for this date and branch." : request.error}
+              </AppText>
+              <Button label="Try again" size="sm" variant="secondary" onPress={request.reload} />
+            </Card>
+          ) : null}
 
           <View style={{ marginTop: 14 }}>
             <SegmentedControl
@@ -1891,11 +2125,12 @@ export function DataHealthDetailedView({ section, onRecords }) {
 }
 
 export function OwnerSectionContent({ name, section, onRecords }) {
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+
   if (name === "dataHealth") {
     return <DataHealthDetailedView section={section} onRecords={onRecords} />;
   }
 
-  const [sourcesOpen, setSourcesOpen] = useState(false);
   const state = sectionState(section);
   return (
     <>

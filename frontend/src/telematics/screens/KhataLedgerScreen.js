@@ -21,7 +21,6 @@ import {
   Badge,
   Button,
   EmptyState,
-  Loading,
   BackHeader,
   colors,
   spacing,
@@ -38,6 +37,9 @@ import {
 import { useManagerData } from '../context/ManagerDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { apiConfigured } from '../../services/client';
+import { R, formatInr } from '../theme/redesignTheme';
+import { FlatHeader, SectionLabel } from '../components/RedesignPrimitives';
+import { CardListSkeleton } from '../components/SkeletonLoader';
 
 const money = (v) => `₹${Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 
@@ -232,100 +234,131 @@ export default function KhataLedgerScreen({ navigation, route }) {
     rangeFilter === '7d' ? 'Last 7 days' : rangeFilter === '30d' ? 'Last 30 days' : 'All time',
   ].filter(Boolean).join(' · ');
 
+  const categorySplit = useMemo(() => {
+    const totals = { diesel: 0, repairs: 0, advances: 0, tolls: 0 };
+    transactions.forEach((t) => {
+      const cat = String(t.category || t.source || '').toUpperCase();
+      const amt = Math.max(0, Number(t.amount || 0));
+      if (cat.includes('FUEL') || cat.includes('DIESEL')) totals.diesel += amt;
+      else if (cat.includes('MAINT') || cat.includes('REPAIR') || cat.includes('SERVICE')) totals.repairs += amt;
+      else if (cat.includes('DRIVER') || cat.includes('ADV')) totals.advances += amt;
+      else totals.tolls += amt;
+    });
+    const grand = totals.diesel + totals.repairs + totals.advances + totals.tolls;
+    return [
+      { key: 'Diesel', val: totals.diesel, pct: grand > 0 ? Math.max(2, Math.round((totals.diesel / grand) * 100)) : 25, color: R.blue },
+      { key: 'Repairs', val: totals.repairs, pct: grand > 0 ? Math.max(2, Math.round((totals.repairs / grand) * 100)) : 25, color: '#2F8F6A' },
+      { key: 'Advances', val: totals.advances, pct: grand > 0 ? Math.max(2, Math.round((totals.advances / grand) * 100)) : 25, color: R.amber },
+      { key: 'Tolls', val: totals.tolls, pct: grand > 0 ? Math.max(2, Math.round((totals.tolls / grand) * 100)) : 25, color: R.subtle },
+    ];
+  }, [transactions]);
+
   return (
-    <View style={s.screen}>
+    <View style={[s.screen, { backgroundColor: R.canvas }]}>
       {focused && <StatusBar style="dark" />}
-      <BackHeader
-        title="Khata ledger"
-        subtitle={subtitle}
+      <FlatHeader
+        title="Driver khata"
         onBack={() => navigation.goBack()}
+        backgroundColor={R.card}
+        borderBottom
       />
 
       <ScrollView
         contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={R.blue} />
         }
       >
-        {/* Executive Hero KPI Card */}
-        <Card elevated="sm" padding={18} style={s.heroCard}>
-          <View style={s.heroTop}>
-            <View style={{ gap: 2 }}>
-              <AppText variant="caption" weight="semibold" color="#64748B" style={s.eyebrow}>
-                FLEET KHATA LEDGER
-              </AppText>
-              <AppText variant="h1" weight="extrabold" color={colors.text} style={s.heroAmount}>
-                {summaryKpis.totalFormatted}
-              </AppText>
-            </View>
+        {/* R28 Segmented Range Toggle (7 days | 30 days | All) */}
+        <View
+          style={{
+            flexDirection: 'row',
+            padding: 4,
+            borderRadius: 14,
+            backgroundColor: R.card,
+            borderWidth: 1,
+            borderColor: R.border,
+          }}
+        >
+          {[
+            { id: '7d', label: '7 days' },
+            { id: '30d', label: '30 days' },
+            { id: 'all', label: 'All' },
+          ].map((pill) => {
+            const on = rangeFilter === pill.id;
+            return (
+              <Pressable
+                key={pill.id}
+                onPress={() => setRangeFilter(pill.id)}
+                style={{
+                  flex: 1,
+                  minHeight: 40,
+                  borderRadius: 10,
+                  backgroundColor: on ? R.blue : 'transparent',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <AppText variant="small" weight={on ? 'bold' : 'semibold'} color={on ? '#FFFFFF' : R.muted}>
+                  {pill.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
 
-            {/* Time Filter Pills */}
-            <View style={s.rangePills}>
-              {[
-                { id: '7d', label: '7D' },
-                { id: '30d', label: '30D' },
-                { id: 'all', label: 'All' },
-              ].map((pill) => {
-                const on = rangeFilter === pill.id;
-                return (
-                  <Pressable
-                    key={pill.id}
-                    onPress={() => setRangeFilter(pill.id)}
-                    style={[s.rangePill, on && s.rangePillOn]}
-                  >
-                    <AppText
-                      variant="caption"
-                      weight={on ? 'bold' : 'semibold'}
-                      color={on ? colors.white : '#64748B'}
-                    >
-                      {pill.label}
-                    </AppText>
-                  </Pressable>
-                );
-              })}
-            </View>
+        {/* R28 Spent Through Drivers Card + Proportional Category Split Bar */}
+        <View
+          style={{
+            borderRadius: 18,
+            backgroundColor: R.card,
+            borderWidth: 1,
+            borderColor: R.border,
+            padding: 16,
+          }}
+        >
+          <AppText variant="small" color={R.muted}>
+            Spent through drivers · {rangeFilter === '7d' ? 'last 7 days' : rangeFilter === '30d' ? 'last 30 days' : 'all time'}
+          </AppText>
+          <AppText variant="h1" weight="extrabold" color={R.ink} style={{ fontSize: 30, lineHeight: 36, marginTop: 2 }}>
+            {summaryKpis.totalFormatted}
+          </AppText>
+          <View
+            style={{
+              flexDirection: 'row',
+              height: 10,
+              borderRadius: 5,
+              overflow: 'hidden',
+              gap: 2,
+              marginTop: 10,
+              backgroundColor: R.trackBg,
+            }}
+          >
+            {categorySplit.map((seg) => (
+              <View key={seg.key} style={{ flex: seg.pct, backgroundColor: seg.color }} />
+            ))}
           </View>
-
-          <View style={s.heroDivider} />
-
-          {/* Quick Metrics Bar */}
-          <View style={s.microMetrics}>
-            <View style={s.microMetric}>
-              <View style={[s.microIcon, { backgroundColor: '#FAF5FF' }]}>
-                <Ionicons name="people" size={14} color="#8B5CF6" />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 }}>
+            {categorySplit.map((seg) => (
+              <View key={seg.key} style={{ width: '47%', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: seg.color }} />
+                <AppText variant="small" color={R.muted} style={{ flex: 1 }}>
+                  {seg.key}
+                </AppText>
+                <AppText variant="small" weight="bold" color={R.ink}>
+                  {formatInr(seg.val, true)}
+                </AppText>
               </View>
-              <View>
-                <AppText variant="caption" muted>Drivers</AppText>
-                <AppText variant="small" weight="bold">{summaryKpis.driversCount}</AppText>
-              </View>
-            </View>
-
-            <View style={s.metricSeparator} />
-
-            <View style={s.microMetric}>
-              <View style={[s.microIcon, { backgroundColor: '#EFF6FF' }]}>
-                <Ionicons name="bus" size={14} color={colors.primary} />
-              </View>
-              <View>
-                <AppText variant="caption" muted>Trucks</AppText>
-                <AppText variant="small" weight="bold">{summaryKpis.vehiclesCount}</AppText>
-              </View>
-            </View>
-
-            <View style={s.metricSeparator} />
-
-            <View style={s.microMetric}>
-              <View style={[s.microIcon, { backgroundColor: '#F0FDF4' }]}>
-                <Ionicons name="receipt" size={14} color="#10B981" />
-              </View>
-              <View>
-                <AppText variant="caption" muted>Records</AppText>
-                <AppText variant="small" weight="bold">{summaryKpis.transactionsCount}</AppText>
-              </View>
-            </View>
+            ))}
           </View>
-        </Card>
+        </View>
+
+        <View style={{ padding: 14, borderRadius: 14, backgroundColor: R.blueTint }}>
+          <AppText variant="small" weight="semibold" color={R.blue}>
+            “Owes” = the driver still has cash from an advance. “We owe” = he spent his own money.
+          </AppText>
+        </View>
 
         {/* Primary Segment Tabs */}
         <View style={s.tabContainer}>
@@ -425,9 +458,7 @@ export default function KhataLedgerScreen({ navigation, route }) {
 
         {/* Content Area */}
         {loading ? (
-          <View style={{ paddingVertical: 40 }}>
-            <Loading message="Loading khata ledger..." />
-          </View>
+          <CardListSkeleton count={4} showStats statCount={2} />
         ) : error ? (
           <EmptyState
             error
@@ -715,9 +746,7 @@ export default function KhataLedgerScreen({ navigation, route }) {
 
             <ScrollView style={s.sheetScroll} showsVerticalScrollIndicator={false}>
               {detailLoading ? (
-                <View style={{ paddingVertical: 30 }}>
-                  <Loading message="Fetching records..." />
-                </View>
+                <CardListSkeleton count={3} />
               ) : detailLedger.length === 0 ? (
                 <View style={{ paddingVertical: 24, alignItems: 'center' }}>
                   <Ionicons name="receipt-outline" size={32} color="#CBD5E1" />
@@ -823,8 +852,8 @@ const s = StyleSheet.create({
     gap: 2,
   },
   rangePill: {
-    paddingVertical: 4,
-    paddingHorizontal: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
     borderRadius: 16,
   },
   rangePillOn: {
@@ -865,11 +894,12 @@ const s = StyleSheet.create({
   },
   tabButton: {
     flex: 1,
+    minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 10,
-    paddingHorizontal: 6,
+    paddingHorizontal: 10,
     borderRadius: 10,
     gap: 5,
   },
@@ -908,8 +938,10 @@ const s = StyleSheet.create({
     paddingVertical: 2,
   },
   catPill: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    minHeight: 36,
+    justifyContent: 'center',
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#CBD5E1',
