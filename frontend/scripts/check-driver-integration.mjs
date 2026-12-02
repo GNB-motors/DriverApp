@@ -136,6 +136,7 @@ function load(relative) {
         useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
       };
     if (/components\/ui$/.test(name)) return ui;
+    if (/\/SkeletonLoader$/.test(name)) return { CardListSkeleton: () => null };
     if (/SelectField$/.test(name)) return { __esModule: true, default: Select };
     if (/context\/AuthContext$/.test(name))
       return { useAuth: () => ({ user: { _id: 'driver-1' } }) };
