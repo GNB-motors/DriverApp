@@ -733,6 +733,11 @@ export function createTelematicsApi({
       activeBranch = id && id !== "all" ? String(id) : null;
     },
     dailyDigest,
+    async createVehicle(payload, branchId) {
+      const clean = cleanBranchId(branchId);
+      const body = { ...payload, ...(clean && !payload?.branchId ? { branchId: clean } : {}) };
+      return (await client.post('/vehicles', body, { headers: headersFor(branchId) })).data?.data;
+    },
     async ownerDaily(date, branchId) {
       try {
         if (dailyRefused) throw Object.assign(new Error('Daily report not permitted for this role.'), { refused: true });

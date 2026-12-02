@@ -19,6 +19,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import { BackHeader, Card } from '../../components/ui';
+import { CardListSkeleton } from '../components/SkeletonLoader';
+import { callSupportDesk } from '../components/OnboardingEmptyCard';
 import { useManagerData } from '../context/ManagerDataContext';
 import { pickFromCamera, pickFromGallery } from '../../utils/pickImage';
 
@@ -147,16 +149,27 @@ export default function TeamAccessScreen({ navigation, route }) {
 
   // Modal: Add Employee
   const [addModal, setAddModal] = useState({
-    visible: false,
+    visible: Boolean(route?.params?.openAddModal),
     firstName: '',
     lastName: '',
     mobileNumber: '',
     password: '',
-    role: 'DRIVER',
+    role: route?.params?.defaultRole || 'DRIVER',
     branchId: selectedBranch === 'all' ? (branches.find((b) => b.id !== 'all')?.id || '') : selectedBranch,
     submitting: false,
     error: '',
   });
+
+  useEffect(() => {
+    if (route?.params?.openAddModal) {
+      setAddModal((prev) => ({
+        ...prev,
+        visible: true,
+        role: route?.params?.defaultRole || prev.role || 'DRIVER',
+        error: '',
+      }));
+    }
+  }, [route?.params?.openAddModal, route?.params?.defaultRole]);
 
   // Document Upload Action Sheet
   const [uploadState, setUploadState] = useState({
@@ -485,12 +498,27 @@ export default function TeamAccessScreen({ navigation, route }) {
       : branches.find((b) => b.id === selectedBranch)?.name || 'Branch Scope';
 
   return (
-    <View style={s.container}>
-      {/* Header */}
+    <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
+      {/* R23 Header */}
       <BackHeader
-        title="Team & Access"
-        subtitle="Manage employees, roles & driver verification"
+        title="Team"
         onBack={() => navigation.goBack()}
+        right={
+          <TouchableOpacity
+            onPress={() => setAddModal((prev) => ({ ...prev, visible: true, error: '' }))}
+            style={{
+              minHeight: 40,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              backgroundColor: '#EAEEFF',
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={{ fontSize: 14, fontWeight: '700', color: '#213EA7' }}>
+              + Add
+            </Text>
+          </TouchableOpacity>
+        }
       />
 
       <ScrollView
@@ -595,10 +623,7 @@ export default function TeamAccessScreen({ navigation, route }) {
 
         {/* Employees List */}
         {loading ? (
-          <View style={s.loadingBox}>
-            <ActivityIndicator size="large" color="#1A56DB" />
-            <Text style={s.loadingText}>Loading employees...</Text>
-          </View>
+          <CardListSkeleton count={4} />
         ) : filteredEmployees.length === 0 ? (
           <View style={s.emptyCard}>
             <Ionicons name="people-outline" size={44} color="#94A3B8" />
@@ -612,10 +637,17 @@ export default function TeamAccessScreen({ navigation, route }) {
             </Text>
             <TouchableOpacity
               style={s.emptyAddBtn}
-              onPress={() => setAddModal((prev) => ({ ...prev, visible: true, error: '' }))}
+              onPress={() => setAddModal((prev) => ({ ...prev, visible: true, role: 'DRIVER', error: '' }))}
             >
               <Ionicons name="add" size={18} color="#FFFFFF" />
-              <Text style={s.emptyAddBtnText}>Add Employee Now</Text>
+              <Text style={s.emptyAddBtnText}>Add Your First Driver / Staff</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[s.emptyAddBtn, { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', marginTop: 8 }]}
+              onPress={callSupportDesk}
+            >
+              <Ionicons name="call-outline" size={17} color="#047857" />
+              <Text style={[s.emptyAddBtnText, { color: '#047857' }]}>Need Setup Help? Call Dev Gupta</Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -808,8 +840,8 @@ export default function TeamAccessScreen({ navigation, route }) {
                   <View style={s.sectionCard}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                       <Text style={s.sectionCardTitle}>IDENTITY & DRIVER DOCUMENTS</Text>
-                      {detailsModal.loadingDocs ? <ActivityIndicator size="small" color="#1A56DB" /> : null}
                     </View>
+                    {detailsModal.loadingDocs ? <CardListSkeleton count={2} /> : null}
 
                     <View style={{ gap: 12 }}>
                       {EMPLOYEE_DOC_CONFIG.map((cfg) => {
