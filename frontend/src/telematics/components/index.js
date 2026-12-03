@@ -73,7 +73,7 @@ function formatDetailedAddress(vehicle) {
     return vehicle.address;
   }
   const loc = vehicle.location || '';
-  if (loc && !loc.includes('unavailable') && !loc.match(/^[\d\.,\s-]+$/)) {
+  if (loc && !loc.includes('unavailable') && !loc.match(/^[\d.,\s-]+$/)) {
     return loc;
   }
   const coords = vehicle.coordinates;

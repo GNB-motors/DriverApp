@@ -12,11 +12,11 @@ import { colors } from '../theme/tokens';
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, errorMessage: '' };
   }
 
-  static getDerivedStateFromError() {
-    return { hasError: true };
+  static getDerivedStateFromError(error) {
+    return { hasError: true, errorMessage: error?.message ? String(error.message) : '' };
   }
 
   componentDidCatch(error, info) {
@@ -27,7 +27,7 @@ export default class ErrorBoundary extends React.Component {
     }
   }
 
-  reset = () => this.setState({ hasError: false });
+  reset = () => this.setState({ hasError: false, errorMessage: '' });
 
   render() {
     if (this.state.hasError) {
@@ -37,6 +37,9 @@ export default class ErrorBoundary extends React.Component {
           <Text style={styles.body}>
             The app hit an unexpected error. Tap “Try again” — if it keeps happening, please close and reopen the app.
           </Text>
+          {__DEV__ && this.state.errorMessage ? (
+            <Text style={styles.debug}>{this.state.errorMessage}</Text>
+          ) : null}
           <Pressable style={styles.btn} onPress={this.reset} accessibilityRole="button">
             <Text style={styles.btnText}>Try again</Text>
           </Pressable>
@@ -51,6 +54,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 12 },
   title: { fontSize: 20, fontWeight: '700', color: colors.text, textAlign: 'center' },
   body: { fontSize: 14, color: colors.textMuted, textAlign: 'center', lineHeight: 20, maxWidth: 320 },
+  debug: { fontSize: 12, color: colors.textMuted, textAlign: 'center', maxWidth: 320 },
   btn: { marginTop: 8, backgroundColor: colors.primary, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12 },
   btnText: { color: colors.white, fontSize: 15, fontWeight: '700' },
 });

@@ -112,10 +112,10 @@ export function StatusList({ rows }) {
   );
 }
 
-export function ListRow({ label, meta, metaColor = c.muted, metaWeight = 'regular', onPress, marker = c.accentSoft, first }) {
+export function ListRow({ label, meta, metaColor = c.muted, metaWeight = 'regular', onPress, marker = c.accentSoft, icon, first }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={meta ? `${label}, ${meta}` : label} style={({ pressed }) => [s.listRow, !first && s.divider, pressed && s.pressedRow]}>
-      <Dot color={marker} square />
+      {icon || <Dot color={marker} square />}
       <Txt size={16} weight="semibold" style={{ flex: 1 }}>{label}</Txt>
       {meta ? <Txt size={14} weight={metaWeight} color={metaColor}>{meta}</Txt> : null}
       <ChevronIcon />

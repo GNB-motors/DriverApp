@@ -251,7 +251,7 @@ export function RecentTrips({ navigation, data }) {
           onPress={() => navigation.navigate('Manager trip', { id: trip.id })}
         />
       ))}
-      {data && !data.errors.trips && !trips.length ? (
+      {data && !data.errors?.trips && !trips.length ? (
         <Card>
           <AppText weight="semibold">No trips yet.</AppText>
           <AppText muted>

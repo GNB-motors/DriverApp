@@ -1216,6 +1216,12 @@ export function createTelematicsApi({
       return (await get(`/driver/workflows/${kind}/${encodeURIComponent(id)}`))
         .data;
     },
+    async updateDriverDocument(id, body) {
+      return (await client.patch(`/driver/workflows/documents/${encodeURIComponent(id)}`, body)).data.data;
+    },
+    async deleteDriverDocument(id) {
+      return (await client.delete(`/driver/workflows/documents/${encodeURIComponent(id)}`)).data.data;
+    },
     async ownIssue(id) {
       return (await get(`/driver/incidents/${encodeURIComponent(id)}`)).data;
     },

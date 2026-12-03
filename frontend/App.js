@@ -4,7 +4,9 @@ import { NavigationContainer, createNavigationContainerRef } from '@react-naviga
 import { StatusBar } from 'expo-status-bar';
 import * as Sentry from '@sentry/react-native';
 import * as Updates from 'expo-updates';
+import { isRunningInExpoGo } from 'expo';
 import AppNavigator from './src/navigation/AppNavigator';
+import ErrorBoundary from './src/components/ErrorBoundary';
 import { LanguageProvider } from './src/context/LanguageContext';
 import { AuthProvider } from './src/context/AuthContext';
 import { useAppFonts } from './src/theme/fonts';
@@ -21,13 +23,17 @@ export const navigationRef = createNavigationContainerRef();
 // a no-op and Sentry.wrap() below stays inert.
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN;
 if (SENTRY_DSN) {
-  Sentry.init({
-    dsn: SENTRY_DSN,
-    environment: process.env.EXPO_PUBLIC_ENV || (__DEV__ ? 'development' : 'production'),
-    enableAutoSessionTracking: true,
-    enableNative: true,
-    tracesSampleRate: __DEV__ ? 0 : 0.2,
-  });
+  try {
+    Sentry.init({
+      dsn: SENTRY_DSN,
+      environment: process.env.EXPO_PUBLIC_ENV || (__DEV__ ? 'development' : 'production'),
+      enableAutoSessionTracking: true,
+      enableNative: !isRunningInExpoGo(),
+      tracesSampleRate: __DEV__ ? 0 : 0.2,
+    });
+  } catch {
+    // Do not block app boot (e.g., Expo Go) if Sentry native init is unavailable.
+  }
 }
 
 function App() {
@@ -68,7 +74,9 @@ function App() {
           <DigiLockerCallbackRouter navigationRef={navigationRef} ready={navigationReady} />
           <NavigationContainer ref={navigationRef} onReady={() => setNavigationReady(true)}>
             <StatusBar style="dark" />
-            <AppNavigator />
+            <ErrorBoundary>
+              <AppNavigator />
+            </ErrorBoundary>
           </NavigationContainer>
         </AuthProvider>
       </LanguageProvider>

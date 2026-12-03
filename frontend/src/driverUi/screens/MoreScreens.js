@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -28,21 +29,18 @@ export function MoreScreen({ navigation }) {
   const month = monthTrips(data);
   const unread = data?.unreadCount || 0;
   const work = [
-    { label: t('myTrips'), meta: t('monthCount', { n: month.total }), route: 'Recorded trips' },
-    { label: t('fuelLog'), route: 'Fuel history' },
-    { label: t('documents'), meta: expiring ? t('expiringCount', { n: expiring }) : '', route: 'Documents', metaColor: expiring ? c.watchInk : c.muted },
-    { label: t('workshopBills'), route: 'Workshop bills' },
-    { label: t('myIssues'), route: 'My issues' },
-    // Not in the design's list; kept so alerts, messages and the existing tools stay reachable.
-    { label: t('inbox'), meta: unread ? t('unreadCount', { n: unread }) : '', route: 'Existing alerts', metaColor: unread ? c.primary : c.muted },
-    { label: t('otherTools'), route: 'Existing tools' },
+    { label: t('myTrips'), meta: t('monthCount', { n: month.total }), route: 'Recorded trips', iconName: 'navigate-outline' },
+    { label: t('fuelLog'), route: 'Fuel history', iconName: 'water-outline' },
+    { label: t('documents'), meta: expiring ? t('expiringCount', { n: expiring }) : '', route: 'Documents', metaColor: expiring ? c.watchInk : c.muted, iconName: 'document-text-outline' },
+    { label: t('workshopBills'), route: 'Workshop bills', iconName: 'receipt-outline' },
+    { label: t('myIssues'), route: 'My issues', iconName: 'construct-outline' },
   ];
   const locationMeta = status?.location === 'always' ? t('allTheTime') : status?.location === 'whileUsing' ? t('whileUsing') : t('notAllowed');
   const app = [
-    { label: t('language'), meta: LANGUAGE_NAMES[language] || 'English', onPress: () => navigation.navigate('App language', { mode: 'settings' }) },
-    { label: t('location'), meta: locationMeta, ok: !!(status?.locationOk && status?.gpsOn), onPress: () => (status?.locationOk && status?.gpsOn ? navigation.navigate('Location sharing') : navigation.navigate('Location guide', { mode: 'guard' })) },
-    { label: t('notifications'), meta: status?.notifications ? t('on') : t('off'), ok: !!status?.notifications, onPress: () => openFixSettings({ ...status, locationOk: true, gpsOn: true, notifications: status?.notifications }) },
-    { label: t('helpSupport'), onPress: () => navigation.navigate('Driver help') },
+    { label: t('language'), meta: LANGUAGE_NAMES[language] || 'English', iconName: 'language-outline', onPress: () => navigation.navigate('App language', { mode: 'settings' }) },
+    { label: t('location'), meta: locationMeta, iconName: 'location-outline', ok: !!(status?.locationOk && status?.gpsOn), onPress: () => (status?.locationOk && status?.gpsOn ? navigation.navigate('Location sharing') : navigation.navigate('Location guide', { mode: 'guard' })) },
+    { label: t('notifications'), meta: status?.notifications ? t('on') : t('off'), iconName: 'notifications-outline', ok: !!status?.notifications, onPress: () => openFixSettings({ ...status, locationOk: true, gpsOn: true, notifications: status?.notifications }) },
+    { label: t('helpSupport'), iconName: 'help-circle-outline', onPress: () => navigation.navigate('Driver help') },
   ];
   const confirmLogout = () => Alert.alert(t('logout'), t('logoutConfirm'), [
     { text: t('cancel'), style: 'cancel' },
@@ -65,14 +63,14 @@ export function MoreScreen({ navigation }) {
       <View style={{ marginTop: 18 }}>
         <SectionLabel style={st.sectionLabel}>{t('myWork')}</SectionLabel>
         <View style={st.group}>
-          {work.map((row, index) => <ListRow key={row.label} first={index === 0} label={row.label} meta={row.meta} metaColor={row.metaColor} onPress={() => navigation.navigate(row.route)} />)}
+          {work.map((row, index) => <ListRow key={row.label} first={index === 0} label={row.label} meta={row.meta} metaColor={row.metaColor} icon={<Ionicons name={row.iconName} size={19} color={c.accent} />} onPress={() => navigation.navigate(row.route)} />)}
         </View>
       </View>
       <View style={{ marginTop: 18 }}>
         <SectionLabel style={st.sectionLabel}>{t('appSettings')}</SectionLabel>
         <View style={st.group}>
           {app.map((row, index) => (
-            <ListRow key={row.label} first={index === 0} marker={c.inputBorder} label={row.label} meta={row.meta} onPress={row.onPress}
+            <ListRow key={row.label} first={index === 0} icon={<Ionicons name={row.iconName} size={19} color={c.muted} />} label={row.label} meta={row.meta} onPress={row.onPress}
               metaColor={row.ok === undefined ? c.muted : row.ok ? c.okText : c.badText} metaWeight={row.ok === undefined ? 'regular' : 'bold'} />
           ))}
         </View>
