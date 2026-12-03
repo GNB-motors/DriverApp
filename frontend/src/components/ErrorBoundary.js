@@ -20,6 +20,7 @@ export default class ErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, info) {
+    console.error('[App ErrorBoundary]', error);
     try {
       Sentry.captureException(error, { extra: { componentStack: info?.componentStack } });
     } catch {
