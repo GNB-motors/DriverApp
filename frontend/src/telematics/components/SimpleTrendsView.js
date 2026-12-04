@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useMemo, useState } from 'react';
 import {
   Modal,
@@ -133,6 +134,7 @@ function metricLabelFor(secKey, metricKey) {
 }
 
 export default function SimpleTrendsView({ data, date }) {
+  const insets = useSafeAreaInsets();
   const [group, setGroup] = useState('all'); // 'all' | 'work' | 'money'
   const [detailSheet, setDetailSheet] = useState(null); // { secKey, section, selectedMetricKey }
 
@@ -422,10 +424,12 @@ export default function SimpleTrendsView({ data, date }) {
         visible={!!detailSheet}
         animationType="slide"
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => setDetailSheet(null)}
       >
         <View style={s.modalBackdrop}>
-          <View style={s.modalCard}>
+          <View style={[s.modalCard, { paddingBottom: insets.bottom + 18 }]}>
             <View style={s.modalHeader}>
               <View style={{ flex: 1 }}>
                 <AppText variant="h3" weight="extrabold" color="#0F172A">
