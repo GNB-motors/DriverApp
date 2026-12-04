@@ -15,20 +15,28 @@ function normalizePlate(value) {
     .replace(/[\s\-_]+/g, '');
 }
 
-function getVehicleId(v) {
-  return v?.id || v?._id || '';
+function getOptionId(v) {
+  return String(v?.id ?? v?._id ?? '');
 }
 
 function getVehiclePlate(v) {
-  return v?.registrationNumber || v?.plate || 'Truck';
+  return String(v?.registrationNumber || v?.plate || v?.vehicleNumber || 'Truck');
+}
+
+function getVehicleDetails(v) {
+  return [v.model, v.driverName, v.subtitle].filter(Boolean).join(' · ');
 }
 
 /**
  * Inline searchable truck dropdown designed for use inside forms and modals
  * (avoids nested React Native Modals on Android while supporting fast filtering).
  */
-export function SearchableTruckPicker({
-  vehicles = [],
+export function SearchableTruckPicker({ vehicles, ...props }) {
+  return <SearchablePicker options={vehicles} {...props} />;
+}
+
+export function SearchablePicker({
+  options = [],
   selectedId = '',
   onSelect,
   label,
@@ -37,32 +45,37 @@ export function SearchableTruckPicker({
   emptyLabel = 'No matching trucks found',
   optional = false,
   defaultOpen = false,
+  disabled = false,
+  icon = 'bus-outline',
+  getLabel = getVehiclePlate,
+  getDetails = getVehicleDetails,
+  clearSearchLabel = 'Clear truck search',
 }) {
   const [open, setOpen] = useState(Boolean(defaultOpen));
   const [query, setQuery] = useState('');
+  const expanded = open && !disabled;
+  const currentId = String(selectedId ?? '');
 
-  const selectedVehicle = useMemo(
-    () => vehicles.find((v) => getVehicleId(v) === selectedId) || null,
-    [vehicles, selectedId],
+  const selected = useMemo(
+    () => options.find((option) => getOptionId(option) === currentId) || null,
+    [options, currentId],
   );
+  const selectedDetails = selected ? getDetails(selected) : '';
 
   const filteredVehicles = useMemo(() => {
     const qRaw = query.trim().toLowerCase();
-    if (!qRaw) return vehicles;
+    if (!qRaw) return options;
     const qNorm = normalizePlate(qRaw);
-    return vehicles.filter((v) => {
-      const plate = getVehiclePlate(v).toLowerCase();
+    return options.filter((option) => {
+      const plate = getLabel(option).toLowerCase();
       const plateNorm = normalizePlate(plate);
-      const model = String(v?.model || '').toLowerCase();
-      const driver = String(v?.driverName || '').toLowerCase();
       return (
         plate.includes(qRaw)
-        || plateNorm.includes(qNorm)
-        || model.includes(qRaw)
-        || driver.includes(qRaw)
+        || (qNorm && plateNorm.includes(qNorm))
+        || getDetails(option).toLowerCase().includes(qRaw)
       );
     });
-  }, [vehicles, query]);
+  }, [options, query, getLabel, getDetails]);
 
   const handleSelect = (vId) => {
     if (typeof onSelect === 'function') {
@@ -88,27 +101,34 @@ export function SearchableTruckPicker({
       <View style={s.triggerRow}>
         <TouchableOpacity
           activeOpacity={0.8}
-          onPress={() => setOpen((prev) => !prev)}
+          accessibilityRole="button"
+          accessibilityLabel={`${label || placeholder}${selected ? `, ${getLabel(selected)}` : ''}`}
+          accessibilityState={{ expanded, disabled }}
+          disabled={disabled}
+          onPress={() => {
+            if (open) setQuery('');
+            setOpen(!open);
+          }}
           style={[
             s.trigger,
-            open && s.triggerOpen,
-            selectedVehicle && s.triggerSelected,
+            expanded && s.triggerOpen,
+            selected && s.triggerSelected,
           ]}
         >
           <Ionicons
-            name="bus-outline"
+            name={icon}
             size={18}
-            color={selectedVehicle ? '#1A56DB' : '#64748B'}
+            color={selected ? '#1A56DB' : '#64748B'}
           />
           <View style={s.triggerTextWrap}>
-            {selectedVehicle ? (
+            {selected ? (
               <>
                 <Text style={s.triggerValue} numberOfLines={1}>
-                  {getVehiclePlate(selectedVehicle)}
+                  {getLabel(selected)}
                 </Text>
-                {selectedVehicle.model ? (
+                {selectedDetails ? (
                   <Text style={s.triggerSub} numberOfLines={1}>
-                    {selectedVehicle.model}
+                    {selectedDetails}
                   </Text>
                 ) : null}
               </>
@@ -118,14 +138,12 @@ export function SearchableTruckPicker({
               </Text>
             )}
           </View>
-          <Ionicons
-            name={open ? 'chevron-up' : 'chevron-down'}
-            size={18}
-            color="#64748B"
-          />
+          {!disabled && (
+            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color="#64748B" />
+          )}
         </TouchableOpacity>
 
-        {optional && selectedVehicle ? (
+        {optional && selected && !disabled ? (
           <TouchableOpacity
             activeOpacity={0.75}
             onPress={handleClear}
@@ -137,7 +155,7 @@ export function SearchableTruckPicker({
         ) : null}
       </View>
 
-      {open ? (
+      {expanded ? (
         <View style={s.dropdownPanel}>
           <View style={s.searchBox}>
             <Ionicons name="search-outline" size={16} color="#64748B" />
@@ -145,14 +163,18 @@ export function SearchableTruckPicker({
               value={query}
               onChangeText={setQuery}
               placeholder={searchPlaceholder}
+              accessibilityLabel={searchPlaceholder}
               placeholderTextColor="#94A3B8"
               style={s.searchInput}
               autoCapitalize="characters"
               autoCorrect={false}
+              autoFocus={!defaultOpen}
             />
             {query.length > 0 ? (
               <TouchableOpacity
                 onPress={() => setQuery('')}
+                accessibilityRole="button"
+                accessibilityLabel={clearSearchLabel}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
                 <Ionicons name="close" size={16} color="#64748B" />
@@ -165,7 +187,7 @@ export function SearchableTruckPicker({
             nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
           >
-            {optional && selectedId ? (
+            {optional && currentId ? (
               <TouchableOpacity
                 style={s.optionRow}
                 onPress={() => handleSelect('')}
@@ -180,13 +202,17 @@ export function SearchableTruckPicker({
               </View>
             ) : (
               filteredVehicles.map((v) => {
-                const vId = getVehicleId(v);
-                const isSelected = vId === selectedId;
+                const vId = getOptionId(v);
+                const isSelected = vId === currentId;
+                const details = getDetails(v);
                 return (
                   <TouchableOpacity
-                    key={vId || getVehiclePlate(v)}
+                    key={vId || getLabel(v)}
                     activeOpacity={0.75}
-                    style={[s.optionRow, isSelected && s.optionRowActive]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected, disabled: Boolean(v.disabled) }}
+                    disabled={v.disabled}
+                    style={[s.optionRow, isSelected && s.optionRowActive, v.disabled && s.optionRowDisabled]}
                     onPress={() => handleSelect(vId)}
                   >
                     <View style={s.optionTextWrap}>
@@ -194,11 +220,11 @@ export function SearchableTruckPicker({
                         style={[s.optionPlate, isSelected && s.optionPlateActive]}
                         numberOfLines={1}
                       >
-                        {getVehiclePlate(v)}
+                        {getLabel(v)}
                       </Text>
-                      {(v.model || v.driverName) ? (
+                      {details ? (
                         <Text style={s.optionMeta} numberOfLines={1}>
-                          {[v.model, v.driverName].filter(Boolean).join(' · ')}
+                          {details}
                         </Text>
                       ) : null}
                     </View>
@@ -318,6 +344,9 @@ const s = StyleSheet.create({
   },
   optionRowActive: {
     backgroundColor: '#EFF6FF',
+  },
+  optionRowDisabled: {
+    opacity: 0.6,
   },
   optionTextWrap: {
     flex: 1,
