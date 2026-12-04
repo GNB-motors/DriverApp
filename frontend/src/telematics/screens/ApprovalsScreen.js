@@ -13,20 +13,17 @@ import {
   Alert,
   Platform,
   RefreshControl,
-  Dimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Card, BackHeader } from '../../components/ui';
-import { CardListSkeleton } from '../components/SkeletonLoader';
+import { BackHeader } from '../../components/ui';
+import { Skeleton } from '../../components/ui/Skeleton';
 import { QuickEmptyActions } from '../components/OnboardingEmptyCard';
 import { SearchableTruckPicker } from '../components/SearchableTruckPicker';
 import { useManagerData } from '../context/ManagerDataContext';
 import { useAuth } from '../../context/AuthContext';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 const FILTER_OPTIONS = [
   { key: 'ALL', label: 'All Approvals', icon: 'layers-outline' },
@@ -128,6 +125,222 @@ function extractPhotos(item) {
   return photos;
 }
 
+function formatApprovalDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString('en-IN', {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }) : null;
+}
+
+function ApprovalSkeleton({ deckMode }) {
+  return (
+    <View accessible accessibilityLabel="Loading approvals" accessibilityState={{ busy: true }} style={s.queue}>
+      {Array.from({ length: deckMode ? 1 : 3 }, (_, index) => (
+        <View key={index} style={[s.approvalCard, deckMode && s.deckCard]}>
+          <View style={s.approvalHeading}>
+            <Skeleton width={36} height={36} borderRadius={11} />
+            <View style={s.approvalIdentity}>
+              <Skeleton width="58%" height={18} />
+              <Skeleton width="40%" height={12} />
+            </View>
+            <Skeleton width={72} height={22} />
+          </View>
+          <Skeleton width="54%" height={20} />
+          {deckMode && <Skeleton style={s.receipt} borderRadius={12} />}
+          <View style={s.factsStrip}>
+            <Skeleton width="27%" height={30} />
+            <Skeleton width="27%" height={30} />
+          </View>
+          {deckMode && (
+            <View style={s.details}>
+              <Skeleton width="74%" height={13} />
+              <Skeleton width="62%" height={13} />
+            </View>
+          )}
+          <Skeleton width={104} height={42} />
+          <View style={s.actionsRow}>
+            <Skeleton width="32%" height={46} borderRadius={10} />
+            <Skeleton style={s.buttonGrow} height={46} borderRadius={10} />
+          </View>
+        </View>
+      ))}
+      {deckMode && <Skeleton height={48} borderRadius={12} />}
+    </View>
+  );
+}
+
+function ApprovalButton({ label, icon, onPress, variant = 'secondary', busy = false, disabled = false, expanded, style }) {
+  const primary = variant === 'primary';
+  const reject = variant === 'reject';
+  const color = primary ? '#FFFFFF' : reject ? '#B42332' : '#24479C';
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: disabled || busy, busy, expanded }}
+      disabled={disabled || busy}
+      onPress={onPress}
+      activeOpacity={0.8}
+      style={[s.approvalButton, primary && s.primaryButton, reject && s.rejectButton, (disabled || busy) && s.disabledButton, style]}
+    >
+      {busy ? <ActivityIndicator color={color} size="small" /> : (
+        <>
+          <Ionicons name={icon} size={16} color={color} />
+          <Text style={[s.approvalButtonText, { color }]}>{label}</Text>
+        </>
+      )}
+    </TouchableOpacity>
+  );
+}
+
+function ApprovalCard({ item, deckMode, token, busy, onPhoto, onApprove, onReject, onLink, onRevoke }) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const isTrip = item.approvalCategory === 'TRIPS';
+  const isOffice = item.approvalCategory === 'OFFICE';
+  const canApprove = item.approvalCategory === 'WHATSAPP' || item.approvalCategory === 'FIELD_AGENT';
+  const showReceipt = deckMode && !isTrip;
+  const date = formatApprovalDate(item.date);
+  const station = typeof item.stationText === 'object' ? item.stationText?.name : item.stationText;
+  const showBillButton = !isTrip && !deckMode && (Boolean(item.billPhoto) || !item.photos.length);
+  const facts = [
+    item.litres != null && ['Volume', `${Number(item.litres).toLocaleString('en-IN', { maximumFractionDigits: 1 })} L`],
+    item.rate != null && ['Rate', `₹${item.rate}/L`],
+    item.litres != null && item.fuelType && ['Fuel', item.fuelType],
+  ].filter(Boolean);
+  const details = [
+    ['Uploaded by', item.uploaderText],
+    ['Driver', item.driverText],
+    ['Odometer', item.odometer != null && `${Number(item.odometer).toLocaleString('en-IN')} km${item.odoSource ? ` (${item.odoSource})` : ''}`],
+    ['Date and time', date],
+  ].filter(([, value]) => value);
+
+  return (
+    <View style={[s.approvalCard, deckMode && s.deckCard]}>
+      <View style={s.approvalHeading}>
+        <View style={s.approvalIcon}>
+          <Ionicons name={item.categoryIcon} size={18} color="#3156A3" />
+        </View>
+        <View style={s.approvalIdentity}>
+          <Text style={s.plateText}>{item.plate}</Text>
+          <Text style={s.approvalSource}>{item.categoryLabel}</Text>
+        </View>
+        {item.amount != null && (
+          <Text style={s.approvalAmount}>₹{Number(item.amount).toLocaleString('en-IN')}</Text>
+        )}
+      </View>
+
+      {(item.certaintyLabel || station) && (
+        <View style={s.contextRow}>
+          {item.certaintyLabel && (
+            <View style={s.certaintyChip}>
+              <Text style={s.certaintyText}>{item.certaintyLabel}</Text>
+            </View>
+          )}
+          {station && (
+            <View style={s.station}>
+              <Ionicons name="location-outline" size={15} color="#4C6289" />
+              <Text style={s.stationText}>{station}</Text>
+            </View>
+          )}
+        </View>
+      )}
+
+      {showReceipt && (
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={item.billPhoto?.url ? 'Open bill photo' : 'Open attachments'}
+          onPress={() => onPhoto(item, 'BILL')}
+          style={s.receipt}
+          activeOpacity={0.85}
+        >
+          {item.billPhoto?.url ? (
+            <>
+              <Image
+                source={{ uri: item.billPhoto.url, headers: token ? { Authorization: `Bearer ${token}` } : undefined }}
+                style={s.receiptImage}
+                resizeMode="contain"
+              />
+              <View style={s.receiptExpand}>
+                <Ionicons name="expand-outline" color="#24479C" size={17} />
+              </View>
+            </>
+          ) : (
+            <View style={s.receiptEmpty}>
+              <Ionicons name="receipt-outline" color="#54709E" size={30} />
+              <Text style={s.approvalButtonText}>Open attachments</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+      )}
+
+      {facts.length > 0 && (
+        <View style={s.factsStrip}>
+          {facts.map(([label, value]) => (
+            <View key={label} style={s.fact}>
+              <Text style={s.factLabel}>{label}</Text>
+              <Text style={s.factValue}>{value}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {item.reviewReasons && (
+        <View style={s.reviewNote}>
+          <Ionicons name="information-circle-outline" size={18} color="#3156A3" />
+          <View style={s.noteCopy}>
+            <Text style={s.noteTitle}>Review note</Text>
+            <Text style={s.noteText}>{item.reviewReasons}</Text>
+          </View>
+        </View>
+      )}
+
+      {((deckMode || detailsOpen) && details.length > 0) && (
+        <View style={s.details}>
+          {details.map(([label, value]) => (
+            <View key={label} style={s.detailRow}>
+              <Text style={s.detailLabel}>{label}</Text>
+              <Text style={s.detailValue}>{value}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {(showBillButton || item.odometerPhoto || (!deckMode && details.length > 0)) && (
+        <View style={s.toolsRow}>
+          {showBillButton && (
+            <ApprovalButton label={item.billPhoto ? 'Bill photo' : 'Attachments'} icon="receipt-outline" onPress={() => onPhoto(item, 'BILL')} />
+          )}
+          {item.odometerPhoto && (
+            <ApprovalButton label="Odometer photo" icon="speedometer-outline" onPress={() => onPhoto(item, 'ODOMETER')} />
+          )}
+          {!deckMode && details.length > 0 && (
+            <ApprovalButton label={detailsOpen ? 'Hide details' : 'Details'} icon={detailsOpen ? 'chevron-up' : 'chevron-down'} expanded={detailsOpen} onPress={() => setDetailsOpen((open) => !open)} />
+          )}
+        </View>
+      )}
+
+      <View style={s.actionsRow}>
+        {canApprove && (
+          <>
+            <ApprovalButton label="Reject" icon="close" variant="reject" disabled={busy} onPress={() => onReject(item)} />
+            <ApprovalButton
+              label={item.approvalCategory === 'WHATSAPP' ? 'Approve & Save' : 'Approve'}
+              icon="checkmark"
+              variant="primary"
+              busy={busy}
+              onPress={() => onApprove(item)}
+              style={s.buttonGrow}
+            />
+          </>
+        )}
+        {isOffice && <ApprovalButton label="Confirm & Link Truck" icon="link-outline" variant="primary" busy={busy} onPress={() => onLink(item)} style={s.buttonGrow} />}
+        {isTrip && <ApprovalButton label="Revoke Approval" icon="arrow-undo-outline" busy={busy} onPress={() => onRevoke(item)} style={s.buttonGrow} />}
+      </View>
+    </View>
+  );
+}
+
 export default function ApprovalsScreen({ navigation, route = {} }) {
   const insets = useSafeAreaInsets();
   const { token } = useAuth();
@@ -138,6 +351,9 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
   const [showFilterPicker, setShowFilterPicker] = useState(false);
   const [deckMode, setDeckMode] = useState(true);
   const [deckIndex, setDeckIndex] = useState(0);
+  const queueScroll = useRef(null);
+
+  useEffect(() => setDeckIndex(0), [filter, branchId]);
 
   useEffect(() => {
     if (route?.params?.filter) {
@@ -319,17 +535,17 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
           'Unidentified Truck';
 
         // Certainty chip
-        let certaintyBadge = null;
+        let certaintyLabel = null;
         if (item.market === true || item.truck?.status === 'MARKET') {
-          certaintyBadge = { text: 'Market Truck', color: '#D97706', bg: '#FEF3C7' };
+          certaintyLabel = 'Market Truck';
         } else if (item.truck?.bucket === 'EXACT' || item.truck?.status === 'EXACT') {
-          certaintyBadge = { text: 'Plate Verified', color: '#16A34A', bg: '#DCFCE7' };
+          certaintyLabel = 'Plate Verified';
         } else if (item.truck?.status === 'PREDICTED_LIKELY' || item.truck?.level === 'likely') {
-          certaintyBadge = { text: 'Likely Match', color: '#2563EB', bg: '#DBEAFE' };
+          certaintyLabel = 'Likely Match';
         } else if (item.truck?.candidates?.length > 0) {
-          certaintyBadge = { text: 'Possible Match', color: '#7C3AED', bg: '#EDE9FE' };
+          certaintyLabel = 'Possible Match';
         } else if (plate === 'Unidentified Truck') {
-          certaintyBadge = { text: 'Truck Not Found', color: '#DC2626', bg: '#FEE2E2' };
+          certaintyLabel = 'Truck Not Found';
         }
 
         // Uploaded by / Sender
@@ -370,12 +586,10 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
           ...item,
           approvalCategory: 'WHATSAPP',
           categoryLabel: 'WhatsApp',
-          categoryColor: '#16A34A',
-          categoryBg: '#DCFCE7',
           categoryIcon: 'chatbubbles-outline',
           id: item._id || item.id,
           plate,
-          certaintyBadge,
+          certaintyLabel,
           uploaderText,
           driverText,
           stationText,
@@ -390,7 +604,6 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
           photos,
           billPhoto: photos.find((p) => p.type === 'BILL') || null,
           odometerPhoto: photos.find((p) => p.type === 'ODOMETER') || null,
-          hasPhotos: photos.length > 0,
         });
       });
     }
@@ -423,20 +636,20 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
         const plate = chosenPlate || 'Unassigned Truck';
 
         // Match status chip
-        let certaintyBadge = null;
+        let certaintyLabel = null;
         if (item.link?.registrationNumber) {
-          certaintyBadge = { text: 'Confirmed Link', color: '#16A34A', bg: '#DCFCE7' };
+          certaintyLabel = 'Confirmed Link';
         } else if (['MARKET_TRUCK', 'NO_TRUCK_WITH_THESE_DIGITS'].includes(item.suggestion?.askReason)) {
-          certaintyBadge = { text: 'Market Truck?', color: '#D97706', bg: '#FEF3C7' };
+          certaintyLabel = 'Market Truck?';
         } else if (item.suggestion?.candidates?.[0]) {
           const score = Number(item.suggestion.candidates[0].score);
           if (score >= 80 || score >= 0.8) {
-            certaintyBadge = { text: 'Strong Match', color: '#16A34A', bg: '#DCFCE7' };
+            certaintyLabel = 'Strong Match';
           } else {
-            certaintyBadge = { text: 'Possible Match', color: '#2563EB', bg: '#DBEAFE' };
+            certaintyLabel = 'Possible Match';
           }
         } else {
-          certaintyBadge = { text: 'Needs Truck Link', color: '#DC2626', bg: '#FEE2E2' };
+          certaintyLabel = 'Needs Truck Link';
         }
 
         // Uploaded by identity (name and role)
@@ -461,12 +674,10 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
           ...item,
           approvalCategory: 'OFFICE',
           categoryLabel: 'Owner & Manager',
-          categoryColor: '#2563EB',
-          categoryBg: '#DBEAFE',
           categoryIcon: 'briefcase-outline',
           id: item._id || item.id,
           plate,
-          certaintyBadge,
+          certaintyLabel,
           uploaderText,
           driverText: null,
           stationText,
@@ -481,7 +692,6 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
           photos,
           billPhoto: photos.find((p) => p.type === 'BILL') || null,
           odometerPhoto: photos.find((p) => p.type === 'ODOMETER') || null,
-          hasPhotos: photos.length > 0,
         });
       });
     }
@@ -498,11 +708,11 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
         const photos = extractPhotos({ ...item, approvalCategory: 'FIELD_AGENT' });
         const plate = item.vehicleId?.registrationNumber || item.registrationNumber || item.vehicleNumber || 'No Plate';
 
-        let certaintyBadge = null;
+        let certaintyLabel = null;
         if (item.reviewStatus === 'NEEDS_REVIEW') {
-          certaintyBadge = { text: 'Check Bill', color: '#D97706', bg: '#FEF3C7' };
+          certaintyLabel = 'Check Bill';
         } else {
-          certaintyBadge = { text: 'Read OK', color: '#16A34A', bg: '#DCFCE7' };
+          certaintyLabel = 'Read OK';
         }
 
         const litres = item.litres ?? item.quantity ?? null;
@@ -514,12 +724,10 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
           ...item,
           approvalCategory: 'FIELD_AGENT',
           categoryLabel: 'Field Agent',
-          categoryColor: '#D97706',
-          categoryBg: '#FEF3C7',
           categoryIcon: 'person-outline',
           id: item._id || item.id,
           plate,
-          certaintyBadge,
+          certaintyLabel,
           uploaderText,
           driverText: item.driverName ? `Driver: ${item.driverName}` : null,
           stationText,
@@ -534,7 +742,6 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
           photos,
           billPhoto: photos.find((p) => p.type === 'BILL') || null,
           odometerPhoto: photos.find((p) => p.type === 'ODOMETER') || null,
-          hasPhotos: photos.length > 0,
         });
       });
     }
@@ -550,12 +757,10 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
           ...item,
           approvalCategory: 'TRIPS',
           categoryLabel: 'Trip Approval',
-          categoryColor: '#7C3AED',
-          categoryBg: '#EDE9FE',
           categoryIcon: 'navigate-outline',
           id: item._id || item.id,
           plate: vReg,
-          certaintyBadge: { text: item.status || 'Active', color: '#7C3AED', bg: '#EDE9FE' },
+          certaintyLabel: item.status || 'Active',
           uploaderText: `Driver Visit: ${dName}`,
           driverText: dName,
           stationText: placeName,
@@ -570,7 +775,6 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
           photos: [],
           billPhoto: null,
           odometerPhoto: null,
-          hasPhotos: false,
         });
       });
     }
@@ -721,7 +925,6 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Revoke',
-        style: 'destructive',
         onPress: async () => {
           setActionBusyId(item.id);
           const bId = branchId === 'all' ? undefined : branchId;
@@ -903,616 +1106,125 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
     }
   };
 
-  const totalBillValue = useMemo(() => {
-    return displayItems.reduce((acc, it) => acc + (Number(it.amount) || 0), 0);
-  }, [displayItems]);
-
   const activePhoto = photoViewer.photos[photoViewer.activeIndex] || null;
+  const activeFilter = FILTER_OPTIONS.find((option) => option.key === filter)
+    || FILTER_OPTIONS.find((option) => option.key === ({ WHATSAPP: 'DRIVER', MANAGER: 'OFFICE' })[filter])
+    || FILTER_OPTIONS[0];
+  const deckItem = displayItems[deckIndex];
+  const queueEnded = deckMode && displayItems.length > 0 && !deckItem;
+  const renderApproval = (item) => (
+    <ApprovalCard
+      key={`${item.approvalCategory}-${item.id}`}
+      item={item}
+      deckMode={deckMode}
+      token={token}
+      busy={actionBusyId === item.id}
+      onPhoto={openPhotoViewer}
+      onApprove={handleApprove}
+      onReject={handleOpenReject}
+      onLink={handleOpenLinkTruck}
+      onRevoke={handleRevokeTrip}
+    />
+  );
 
   return (
-    <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
+    <View style={s.container}>
       <BackHeader
         title="Approvals"
         onBack={() => navigation?.goBack?.()}
         right={
-          displayItems.length > 0 ? (
-            <View
-              style={s.viewSwitchTrack}
-              accessibilityRole="tablist"
-              accessibilityLabel="Switch between one-by-one cards and full list"
-            >
-              <TouchableOpacity
-                onPress={() => setDeckMode(true)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: deckMode }}
-                style={[s.viewSwitchOption, deckMode && s.viewSwitchOptionActive]}
-              >
-                <Ionicons
-                  name="albums-outline"
-                  size={14}
-                  color={deckMode ? '#FFFFFF' : '#213EA7'}
-                />
-                <Text
-                  style={[
-                    s.viewSwitchText,
-                    deckMode && s.viewSwitchTextActive,
-                  ]}
+          <View style={s.viewSwitchTrack} accessibilityRole="tablist" accessibilityLabel="Approval view">
+            {[
+              { label: 'Cards', icon: 'albums-outline', cards: true },
+              { label: 'List', icon: 'list-outline', cards: false },
+            ].map((view) => {
+              const selected = deckMode === view.cards;
+              return (
+                <TouchableOpacity
+                  key={view.label}
+                  onPress={() => {
+                    if (selected) return;
+                    setDeckMode(view.cards);
+                    queueScroll.current?.scrollTo({ y: 0, animated: false });
+                  }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected }}
+                  style={[s.viewSwitchOption, selected && s.viewSwitchOptionActive]}
                 >
-                  {deckMode && deckIndex < displayItems.length
-                    ? `Card ${deckIndex + 1}/${displayItems.length}`
-                    : 'Cards'}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setDeckMode(false)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: !deckMode }}
-                style={[s.viewSwitchOption, !deckMode && s.viewSwitchOptionActive]}
-              >
-                <Ionicons
-                  name="list-outline"
-                  size={14}
-                  color={!deckMode ? '#FFFFFF' : '#213EA7'}
-                />
-                <Text
-                  style={[
-                    s.viewSwitchText,
-                    !deckMode && s.viewSwitchTextActive,
-                  ]}
-                >
-                  List
-                </Text>
-              </TouchableOpacity>
-            </View>
-          ) : null
+                  <Ionicons name={view.icon} size={14} color={selected ? '#FFFFFF' : '#24479C'} />
+                  <Text style={[s.viewSwitchText, selected && s.viewSwitchTextActive]}>{view.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         }
       />
 
       <ScrollView
-        contentContainerStyle={[s.scrollContent, { paddingBottom: insets.bottom + 32 }]}
+        ref={queueScroll}
+        contentContainerStyle={[s.scrollContent, { paddingBottom: insets.bottom + 24 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadApprovals(true)} />}
       >
         {!deckMode && (
-          <View style={s.filterContainer}>
-            <Text style={s.filterLabel}>Filter Queue:</Text>
-            <TouchableOpacity style={s.filterDropdownBtn} onPress={() => setShowFilterPicker(true)}>
-              <View style={s.filterBtnInner}>
-                <Ionicons
-                  name={FILTER_OPTIONS.find((o) => o.key === filter)?.icon || 'layers-outline'}
-                  size={16}
-                  color="#213EA7"
-                />
-                <Text style={s.filterBtnText}>
-                  {FILTER_OPTIONS.find((o) => o.key === filter)?.label} ({counts.total})
-                </Text>
-              </View>
-              <Ionicons name="chevron-down" size={16} color="#555E74" />
-            </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Filter queue: ${activeFilter.label}`}
+            style={s.filterContainer}
+            onPress={() => setShowFilterPicker(true)}
+          >
+            <View style={s.filterBtnInner}>
+              <Ionicons name="options-outline" size={17} color="#3156A3" />
+              <Text numberOfLines={1} style={s.filterBtnText}>{activeFilter.label}</Text>
+            </View>
+            {loading ? <Skeleton width={46} height={13} /> : <Text style={s.queueCount}>{displayItems.length} shown</Text>}
+            <Ionicons name="chevron-down" size={16} color="#4C6289" />
+          </TouchableOpacity>
+        )}
+
+        {deckMode && (loading || deckItem) && (
+          <View style={s.deckProgress}>
+            {loading ? <Skeleton width={82} height={14} /> : (
+              <>
+                <Text style={s.queueCount}>Card {deckIndex + 1} of {displayItems.length}</Text>
+                <View style={s.progressTrack}>
+                  <View style={[s.progressFill, { width: `${(deckIndex + 1) * 100 / displayItems.length}%` }]} />
+                </View>
+              </>
+            )}
           </View>
         )}
 
-        {/* Approval Queue Cards */}
         {loading ? (
-          <View style={s.loadingBox}>
-            <CardListSkeleton count={4} showStats statCount={2} />
-          </View>
-        ) : displayItems.length === 0 || (deckMode && deckIndex >= displayItems.length) ? (
-          <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 64, gap: 10 }}>
-            <View
-              style={{
-                width: 72,
-                height: 72,
-                borderRadius: 36,
-                backgroundColor: '#218653',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Ionicons name="checkmark" size={34} color="#FFFFFF" />
+          <ApprovalSkeleton deckMode={deckMode} />
+        ) : queueEnded || !displayItems.length ? (
+          <View style={s.emptyBox}>
+            <View style={s.emptyIcon}>
+              <Ionicons name={queueEnded ? 'albums-outline' : 'checkmark'} size={25} color="#24479C" />
             </View>
-            <Text style={{ fontSize: 22, fontWeight: '800', color: '#171C30' }}>
-              All caught up
-            </Text>
-            <Text style={{ fontSize: 15, color: '#555E74' }}>
-              No bills waiting for you.
-            </Text>
-            <QuickEmptyActions
-              navigation={navigation}
-              onAddFuel={() => setUploadBillModal(true)}
-              style={{ marginTop: 12, width: '100%' }}
-            />
-            {displayItems.length > 0 && (
-              <TouchableOpacity
-                onPress={() => setDeckIndex(0)}
-                style={{
-                  marginTop: 8,
-                  minHeight: 48,
-                  paddingHorizontal: 18,
-                  borderRadius: 14,
-                  backgroundColor: '#EAEEFF',
-                  justifyContent: 'center',
-                }}
-              >
-                <Text style={{ fontSize: 15, fontWeight: '700', color: '#213EA7' }}>
-                  See them again
-                </Text>
-              </TouchableOpacity>
+            <Text style={s.emptyTitle}>{queueEnded ? 'End of queue' : 'All caught up'}</Text>
+            <Text style={s.emptySubtitle}>{queueEnded ? 'You can go back to the cards you skipped.' : 'No approvals waiting in this view.'}</Text>
+            {queueEnded ? (
+              <ApprovalButton label="Review from start" icon="refresh-outline" onPress={() => setDeckIndex(0)} />
+            ) : (
+              <QuickEmptyActions navigation={navigation} onAddFuel={() => setUploadBillModal(true)} style={s.emptyActions} />
             )}
           </View>
         ) : deckMode ? (
-          (() => {
-            const item = displayItems[Math.min(deckIndex, displayItems.length - 1)];
-            const isBusy = actionBusyId === item.id;
-            const checkBg = item.reviewReasons ? '#FBE9EB' : '#E7F4EA';
-            const checkFg = item.reviewReasons ? '#A22532' : '#176040';
-            return (
-              <View style={{ gap: 12 }}>
-                <TouchableOpacity
-                  activeOpacity={0.9}
-                  onPress={() => openPhotoViewer(item, 'BILL')}
-                  style={{
-                    height: 260,
-                    borderRadius: 20,
-                    backgroundColor: '#FFFFFF',
-                    borderWidth: 1,
-                    borderColor: '#E2E6EF',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    overflow: 'hidden',
-                  }}
-                >
-                  {item.billPhoto?.url ? (
-                    <Image
-                      source={{
-                        uri: item.billPhoto.url,
-                        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-                      }}
-                      style={{ width: '100%', height: '100%' }}
-                      resizeMode="contain"
-                    />
-                  ) : (
-                    <View
-                      style={{
-                        width: 146,
-                        height: 196,
-                        borderRadius: 10,
-                        backgroundColor: '#F3F3F6',
-                        borderWidth: 1,
-                        borderColor: '#E2E6EF',
-                        padding: 16,
-                        gap: 10,
-                      }}
-                    >
-                      <View style={{ height: 6, borderRadius: 3, backgroundColor: '#A6AFC5' }} />
-                      <View style={{ height: 6, width: '70%', borderRadius: 3, backgroundColor: '#D4D9E6' }} />
-                      <View style={{ height: 6, borderRadius: 3, backgroundColor: '#D4D9E6' }} />
-                      <View style={{ height: 6, width: '50%', borderRadius: 3, backgroundColor: '#A6AFC5' }} />
-                      <View style={{ height: 6, borderRadius: 3, backgroundColor: '#D4D9E6' }} />
-                    </View>
-                  )}
-                </TouchableOpacity>
-
-                <View
-                  style={{
-                    alignSelf: 'flex-start',
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    borderRadius: 99,
-                    backgroundColor: '#EAEEFF',
-                  }}
-                >
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#213EA7' }}>
-                    {item.categoryLabel}
-                  </Text>
-                </View>
-
-                {item.amount != null && (
-                  <Text style={{ fontSize: 32, fontWeight: '800', color: '#171C30' }}>
-                    ₹{Number(item.amount).toLocaleString('en-IN')}
-                  </Text>
-                )}
-
-                <Text style={{ fontSize: 16, fontWeight: '600', color: '#171C30' }}>
-                  {[
-                    item.litres != null ? `${Number(item.litres).toFixed(0)} L` : null,
-                    item.stationText,
-                  ]
-                    .filter(Boolean)
-                    .join(' at ') || item.categoryLabel}
-                </Text>
-
-                <Text style={{ fontSize: 14, color: '#555E74' }}>
-                  {[item.driverText || item.uploaderText, item.plate].filter(Boolean).join(' · ')}
-                </Text>
-
-                <View style={{ padding: 14, borderRadius: 16, backgroundColor: checkBg, gap: 4 }}>
-                  <Text style={{ fontSize: 12, fontWeight: '800', color: checkFg, letterSpacing: 0.6 }}>
-                    WE CHECKED
-                  </Text>
-                  <Text style={{ fontSize: 15, fontWeight: '600', color: '#171C30' }}>
-                    {item.reviewReasons || 'Details match submitted photo and trip record.'}
-                  </Text>
-                </View>
-
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
-                  {item.approvalCategory === 'WHATSAPP' || item.approvalCategory === 'FIELD_AGENT' ? (
-                    <>
-                      <TouchableOpacity
-                        disabled={isBusy}
-                        onPress={() => handleOpenReject(item)}
-                        style={{
-                          flex: 1,
-                          minHeight: 54,
-                          borderRadius: 16,
-                          backgroundColor: '#FBE9EB',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Text style={{ fontSize: 16, fontWeight: '700', color: '#A22532' }}>
-                          Reject
-                        </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        disabled={isBusy}
-                        onPress={() => handleApprove(item)}
-                        style={{
-                          flex: 2,
-                          minHeight: 54,
-                          borderRadius: 16,
-                          backgroundColor: '#213EA7',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        {isBusy ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
-                        ) : (
-                          <Text style={{ fontSize: 17, fontWeight: '700', color: '#FFFFFF' }}>
-                            Approve
-                          </Text>
-                        )}
-                      </TouchableOpacity>
-                    </>
-                  ) : item.approvalCategory === 'OFFICE' ? (
-                    <TouchableOpacity
-                      disabled={isBusy}
-                      onPress={() => handleOpenLinkTruck(item)}
-                      style={{
-                        flex: 1,
-                        minHeight: 54,
-                        borderRadius: 16,
-                        backgroundColor: '#213EA7',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Text style={{ fontSize: 16, fontWeight: '700', color: '#FFFFFF' }}>
-                        Confirm & Link Truck
-                      </Text>
-                    </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity
-                      disabled={isBusy}
-                      onPress={() => handleRevokeTrip(item)}
-                      style={{
-                        flex: 1,
-                        minHeight: 54,
-                        borderRadius: 16,
-                        backgroundColor: '#FBE9EB',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Text style={{ fontSize: 16, fontWeight: '700', color: '#A22532' }}>
-                        Revoke Approval
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-
-                <TouchableOpacity
-                  onPress={() => setDeckIndex((i) => i + 1)}
-                  style={{ minHeight: 40, alignItems: 'center', justifyContent: 'center' }}
-                >
-                  <Text style={{ fontSize: 14, fontWeight: '700', color: '#555E74' }}>
-                    Skip for now →
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            );
-          })()
+          <View style={s.queue}>
+            {renderApproval(deckItem)}
+            <ApprovalButton
+              label="Skip for now"
+              icon="arrow-forward"
+              onPress={() => {
+                setDeckIndex((index) => index + 1);
+                queueScroll.current?.scrollTo({ y: 0, animated: false });
+              }}
+              disabled={actionBusyId === deckItem.id}
+              style={s.skipButton}
+            />
+          </View>
         ) : (
-          displayItems.map((item, index) => {
-            const isBusy = actionBusyId === item.id;
-            return (
-              <Card key={`${item.approvalCategory}-${item.id}-${index}`} style={s.card}>
-                {/* 1. Header Row: Category Badge + Certainty Chip + Vehicle Plate */}
-                <View style={s.cardHeader}>
-                  <View style={s.headerLeft}>
-                    <View style={[s.categoryBadge, { backgroundColor: item.categoryBg }]}>
-                      <Ionicons name={item.categoryIcon} size={14} color={item.categoryColor} />
-                      <Text style={[s.categoryBadgeText, { color: item.categoryColor }]}>
-                        {item.categoryLabel}
-                      </Text>
-                    </View>
-                    {item.certaintyBadge && (
-                      <View style={[s.certaintyBadge, { backgroundColor: item.certaintyBadge.bg }]}>
-                        <Text style={[s.certaintyBadgeText, { color: item.certaintyBadge.color }]}>
-                          {item.certaintyBadge.text}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-
-                  <View style={s.plateBadge}>
-                    <Ionicons name="bus-outline" size={14} color="#0F172A" style={{ marginRight: 5 }} />
-                    <Text style={s.plateText}>{item.plate}</Text>
-                  </View>
-                </View>
-
-                {/* 2. Key Facts Row (Amount, Litres, Fuel Type, Rate) */}
-                {(item.amount != null || item.litres != null) && (
-                  <View style={s.kpiBar}>
-                    {item.amount != null && (
-                      <View style={s.kpiItem}>
-                        <Text style={s.kpiLabel}>AMOUNT</Text>
-                        <Text style={s.kpiValueMoney}>₹{Number(item.amount).toLocaleString('en-IN')}</Text>
-                      </View>
-                    )}
-                    {item.litres != null && (
-                      <View style={s.kpiItem}>
-                        <Text style={s.kpiLabel}>VOLUME</Text>
-                        <Text style={s.kpiValue}>
-                          {Number(item.litres).toFixed(1)} L <Text style={s.kpiSub}>({item.fuelType})</Text>
-                        </Text>
-                      </View>
-                    )}
-                    {item.rate != null && (
-                      <View style={s.kpiItem}>
-                        <Text style={s.kpiLabel}>RATE</Text>
-                        <Text style={s.kpiValue}>₹{item.rate}/L</Text>
-                      </View>
-                    )}
-                  </View>
-                )}
-
-                {/* 3. Detailed Data Grid (Matching Website Parity) */}
-                <View style={s.infoGrid}>
-                  {/* Uploaded By */}
-                  <View style={s.infoRow}>
-                    <Ionicons name="person-outline" size={14} color="#64748B" style={s.infoIcon} />
-                    <Text style={s.infoLabel}>Uploaded By:</Text>
-                    <Text style={s.infoValueHighlight} numberOfLines={1}>{item.uploaderText || '—'}</Text>
-                  </View>
-
-                  {/* Driver (if separate) */}
-                  {item.driverText && (
-                    <View style={s.infoRow}>
-                      <Ionicons name="navigate-outline" size={14} color="#64748B" style={s.infoIcon} />
-                      <Text style={s.infoLabel}>Driver:</Text>
-                      <Text style={s.infoValue} numberOfLines={1}>{item.driverText}</Text>
-                    </View>
-                  )}
-
-                  {/* Station / Pump */}
-                  {item.stationText && (
-                    <View style={s.infoRow}>
-                      <Ionicons name="location-outline" size={14} color="#64748B" style={s.infoIcon} />
-                      <Text style={s.infoLabel}>Pump / Station:</Text>
-                      <Text style={s.infoValue} numberOfLines={1}>{item.stationText}</Text>
-                    </View>
-                  )}
-
-                  {/* Odometer */}
-                  {item.odometer != null && (
-                    <View style={s.infoRow}>
-                      <Ionicons name="speedometer-outline" size={14} color="#D97706" style={s.infoIcon} />
-                      <Text style={s.infoLabel}>Odometer:</Text>
-                      <Text style={[s.infoValue, { color: '#B45309', fontWeight: '700' }]}>
-                        {Number(item.odometer).toLocaleString('en-IN')} km {item.odoSource ? `(${item.odoSource})` : ''}
-                      </Text>
-                    </View>
-                  )}
-
-                  {/* Date & Time */}
-                  {item.date && (
-                    <View style={s.infoRow}>
-                      <Ionicons name="calendar-outline" size={14} color="#64748B" style={s.infoIcon} />
-                      <Text style={s.infoLabel}>Date & Time:</Text>
-                      <Text style={s.infoValue}>
-                        {new Date(item.date).toLocaleDateString('en-IN', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-
-                {/* 4. Review Reasons Alert Box (if present) */}
-                {item.reviewReasons && (
-                  <View style={s.warningAlertBox}>
-                    <Ionicons name="alert-circle" size={15} color="#B45309" style={{ marginRight: 6, marginTop: 1 }} />
-                    <Text style={s.warningAlertText}>
-                      <Text style={{ fontWeight: '700' }}>Review Note: </Text>
-                      {item.reviewReasons}
-                    </Text>
-                  </View>
-                )}
-
-                {/* 5. Attached Photos Thumbnails */}
-                {item.hasPhotos && (
-                  <View style={s.cardThumbsSection}>
-                    <Text style={s.thumbsSectionTitle}>Attached Photos for Review:</Text>
-                    <View style={s.cardThumbsRow}>
-                      {item.billPhoto && (
-                        <TouchableOpacity
-                          onPress={() => openPhotoViewer(item, 'BILL')}
-                          style={s.thumbCard}
-                        >
-                          <Image
-                            source={{
-                              uri: item.billPhoto.url,
-                              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-                            }}
-                            style={s.thumbImage}
-                            resizeMode="cover"
-                          />
-                          <View style={s.thumbTagBadge}>
-                            <Ionicons name="receipt" size={10} color="#FFFFFF" style={{ marginRight: 3 }} />
-                            <Text style={s.thumbTagText}>FUEL BILL</Text>
-                          </View>
-                        </TouchableOpacity>
-                      )}
-
-                      {item.odometerPhoto && (
-                        <TouchableOpacity
-                          onPress={() => openPhotoViewer(item, 'ODOMETER')}
-                          style={[s.thumbCard, s.thumbCardOdo]}
-                        >
-                          <Image
-                            source={{
-                              uri: item.odometerPhoto.url,
-                              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-                            }}
-                            style={s.thumbImage}
-                            resizeMode="cover"
-                          />
-                          <View style={[s.thumbTagBadge, s.thumbTagOdo]}>
-                            <Ionicons name="speedometer" size={10} color="#FFFFFF" style={{ marginRight: 3 }} />
-                            <Text style={s.thumbTagText}>ODOMETER</Text>
-                          </View>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  </View>
-                )}
-
-                {/* 6. Quick Photo Buttons */}
-                <View style={s.photoButtonsRow}>
-                  {item.billPhoto ? (
-                    <TouchableOpacity
-                      style={[s.photoPillBtn, s.photoPillBill]}
-                      onPress={() => openPhotoViewer(item, 'BILL')}
-                    >
-                      <Ionicons name="receipt-outline" size={14} color="#1A56DB" />
-                      <Text style={s.photoPillBillText}>Inspect Bill Photo</Text>
-                      <Ionicons name="eye-outline" size={13} color="#1A56DB" />
-                    </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity
-                      style={[s.photoPillBtn, s.photoPillBill]}
-                      onPress={() => openPhotoViewer(item, 'BILL')}
-                    >
-                      <Ionicons name="image-outline" size={14} color="#1A56DB" />
-                      <Text style={s.photoPillBillText}>Load Attached Photos</Text>
-                      <Ionicons name="scan-outline" size={13} color="#1A56DB" />
-                    </TouchableOpacity>
-                  )}
-
-                  {item.odometerPhoto && (
-                    <TouchableOpacity
-                      style={[s.photoPillBtn, s.photoPillOdo]}
-                      onPress={() => openPhotoViewer(item, 'ODOMETER')}
-                    >
-                      <Ionicons name="speedometer-outline" size={14} color="#B45309" />
-                      <Text style={s.photoPillOdoText}>Inspect Odometer Photo</Text>
-                      <Ionicons name="eye-outline" size={13} color="#B45309" />
-                    </TouchableOpacity>
-                  )}
-                </View>
-
-                {/* 7. Decision Action Buttons */}
-                <View style={s.actionsRow}>
-                  {item.approvalCategory === 'WHATSAPP' && (
-                    <>
-                      <TouchableOpacity
-                        style={[s.btn, s.btnReject]}
-                        disabled={isBusy}
-                        onPress={() => handleOpenReject(item)}
-                      >
-                        <Ionicons name="close" size={16} color="#DC2626" />
-                        <Text style={s.btnRejectText}>Reject</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[s.btn, s.btnApprove]}
-                        disabled={isBusy}
-                        onPress={() => handleApprove(item)}
-                      >
-                        {isBusy ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
-                        ) : (
-                          <>
-                            <Ionicons name="checkmark" size={16} color="#FFFFFF" />
-                            <Text style={s.btnApproveText}>Approve & Save</Text>
-                          </>
-                        )}
-                      </TouchableOpacity>
-                    </>
-                  )}
-
-                  {item.approvalCategory === 'FIELD_AGENT' && (
-                    <>
-                      <TouchableOpacity
-                        style={[s.btn, s.btnReject]}
-                        disabled={isBusy}
-                        onPress={() => handleOpenReject(item)}
-                      >
-                        <Ionicons name="close" size={16} color="#DC2626" />
-                        <Text style={s.btnRejectText}>Reject</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[s.btn, s.btnApprove]}
-                        disabled={isBusy}
-                        onPress={() => handleApprove(item)}
-                      >
-                        {isBusy ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
-                        ) : (
-                          <>
-                            <Ionicons name="checkmark" size={16} color="#FFFFFF" />
-                            <Text style={s.btnApproveText}>Approve</Text>
-                          </>
-                        )}
-                      </TouchableOpacity>
-                    </>
-                  )}
-
-                  {item.approvalCategory === 'OFFICE' && (
-                    <TouchableOpacity
-                      style={[s.btn, s.btnLink]}
-                      disabled={isBusy}
-                      onPress={() => handleOpenLinkTruck(item)}
-                    >
-                      {isBusy ? (
-                        <ActivityIndicator size="small" color="#FFFFFF" />
-                      ) : (
-                        <>
-                          <Ionicons name="link-outline" size={16} color="#FFFFFF" />
-                          <Text style={s.btnLinkText}>Confirm & Link Truck</Text>
-                        </>
-                      )}
-                    </TouchableOpacity>
-                  )}
-
-                  {item.approvalCategory === 'TRIPS' && (
-                    <TouchableOpacity
-                      style={[s.btn, s.btnRevoke]}
-                      disabled={isBusy}
-                      onPress={() => handleRevokeTrip(item)}
-                    >
-                      <Ionicons name="trash-outline" size={16} color="#DC2626" />
-                      <Text style={s.btnRevokeText}>Revoke Approval</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </Card>
-            );
-          })
+          <View style={s.queue}>{displayItems.map(renderApproval)}</View>
         )}
       </ScrollView>
 
@@ -1642,7 +1354,7 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
                 {photoViewer.item.amount != null && (
                   <View style={s.viewerMetricItem}>
                     <Text style={s.viewerMetricLabel}>AMOUNT</Text>
-                    <Text style={[s.viewerMetricVal, { color: '#16A34A' }]}>
+                    <Text style={[s.viewerMetricVal, { color: '#D9E7FF' }]}>
                       ₹{Number(photoViewer.item.amount).toLocaleString('en-IN')}
                     </Text>
                   </View>
@@ -1656,7 +1368,7 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
                 {photoViewer.item.odometer != null && (
                   <View style={s.viewerMetricItem}>
                     <Text style={s.viewerMetricLabel}>ODOMETER</Text>
-                    <Text style={[s.viewerMetricVal, { color: '#D97706' }]}>
+                    <Text style={[s.viewerMetricVal, { color: '#C6D8FC' }]}>
                       {Number(photoViewer.item.odometer).toLocaleString('en-IN')} km
                     </Text>
                   </View>
@@ -1708,7 +1420,7 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
       </Modal>
 
       {/* REJECTION REASON MODAL */}
-      <Modal visible={rejectModal.open} transparent animationType="slide" statusBarTranslucent>
+      <Modal visible={rejectModal.open} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent>
         <View style={s.bottomSheetOverlay}>
           <View style={[s.actionModalCard, { paddingBottom: Math.max(insets.bottom, 24) }]}>
             <Text style={s.modalHeading}>Reject Approval</Text>
@@ -1736,7 +1448,7 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
       </Modal>
 
       {/* LINK TRUCK CONFIRMATION MODAL */}
-      <Modal visible={linkTruckModal.open} transparent animationType="slide" statusBarTranslucent>
+      <Modal visible={linkTruckModal.open} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent>
         <View style={s.bottomSheetOverlay}>
           <View style={[s.actionModalCard, { paddingBottom: Math.max(insets.bottom, 24) }]}>
             <Text style={s.modalHeading}>Link Bill to Truck</Text>
@@ -1766,7 +1478,7 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
       </Modal>
 
       {/* MANAGER FUEL BILL UPLOAD MODAL */}
-      <Modal visible={uploadBillModal} transparent animationType="slide" statusBarTranslucent>
+      <Modal visible={uploadBillModal} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent>
         <View style={s.bottomSheetOverlay}>
           <View style={[s.actionModalCard, { maxHeight: '90%', paddingBottom: Math.max(insets.bottom, 24) }]}>
             <View style={s.modalHeaderRow}>
@@ -1887,7 +1599,7 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
       </Modal>
 
       {/* WHATSAPP CHAT BULK UPLOAD MODAL */}
-      <Modal visible={whatsappChatModal} transparent animationType="slide" statusBarTranslucent>
+      <Modal visible={whatsappChatModal} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent>
         <View style={s.bottomSheetOverlay}>
           <View style={[s.actionModalCard, { paddingBottom: Math.max(insets.bottom, 24) }]}>
             <View style={s.modalHeaderRow}>
@@ -1953,407 +1665,321 @@ export default function ApprovalsScreen({ navigation, route = {} }) {
 const s = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F2F5FA',
   },
   scrollContent: {
-    padding: 16,
-    gap: 16,
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 720,
+    padding: 14,
+    gap: 12,
   },
-
-  // Action Bar
-  actionBar: {
-    flexDirection: 'row',
-    gap: 10,
+  queue: {
+    gap: 12,
   },
-  actionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    borderRadius: 10,
-    gap: 6,
-  },
-  primaryActionBtn: {
-    backgroundColor: '#1A56DB',
-  },
-  primaryActionText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  secondaryActionBtn: {
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-  },
-  secondaryActionText: {
-    color: '#1A56DB',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-
-  // Filter Dropdown
   filterContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 10,
+    minHeight: 48,
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  filterLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  filterDropdownBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    borderColor: '#DCE4F1',
   },
   filterBtnInner: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   filterBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1A56DB',
-  },
-
-  // Loading & Empty
-  loadingBox: {
-    paddingVertical: 60,
-    alignItems: 'center',
-    gap: 12,
-  },
-  loadingText: {
+    flexShrink: 1,
     fontSize: 14,
-    color: '#64748B',
-  },
-  emptyBox: {
-    paddingVertical: 60,
-    alignItems: 'center',
-    gap: 8,
-  },
-  emptyTitle: {
-    fontSize: 18,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#17233B',
   },
-  emptySubtitle: {
-    fontSize: 13,
-    color: '#64748B',
-    textAlign: 'center',
+  queueCount: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#4C6289',
   },
-
-  // Card Structure
-  card: {
-    padding: 16,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  cardHeader: {
+  deckProgress: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    minHeight: 18,
+    gap: 12,
+  },
+  progressTrack: {
+    flex: 1,
+    height: 4,
+    borderRadius: 4,
+    backgroundColor: '#DCE5F5',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 4,
+    backgroundColor: '#456BC3',
+  },
+  approvalCard: {
+    padding: 14,
+    gap: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DCE4F1',
+    borderRadius: 16,
+  },
+  deckCard: {
+    padding: 16,
+    borderRadius: 18,
+  },
+  approvalHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 9,
+  },
+  approvalIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#EDF3FD',
+  },
+  approvalIdentity: {
+    flex: 1,
+    minWidth: 105,
+    gap: 3,
+  },
+  plateText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#17233B',
+  },
+  approvalSource: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#45618E',
+  },
+  approvalAmount: {
+    fontSize: 21,
+    fontWeight: '800',
+    color: '#17233B',
+    fontVariant: ['tabular-nums'],
+  },
+  contextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     flexWrap: 'wrap',
     gap: 8,
   },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
-  },
-  categoryBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  certaintyChip: {
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
+    backgroundColor: '#EEF3FB',
+  },
+  certaintyText: {
+    color: '#36588C',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  station: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 4,
+    minWidth: '38%',
+    flexShrink: 1,
   },
-  categoryBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  certaintyBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 5,
-  },
-  certaintyBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  plateBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-  },
-  plateText: {
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    fontWeight: '800',
-    fontSize: 14,
-    color: '#0F172A',
-  },
-
-  // KPI Bar
-  kpiBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  kpiItem: {
-    gap: 2,
-  },
-  kpiLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#64748B',
-    letterSpacing: 0.5,
-  },
-  kpiValueMoney: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#16A34A',
-  },
-  kpiValue: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  kpiSub: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: '#64748B',
-  },
-
-  // Detailed Grid
-  infoGrid: {
-    gap: 6,
-    paddingVertical: 2,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  infoIcon: {
-    width: 16,
-  },
-  infoLabel: {
+  stationText: {
+    flexShrink: 1,
     fontSize: 12,
-    fontWeight: '600',
-    color: '#64748B',
-    width: 105,
+    color: '#44536D',
   },
-  infoValue: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#1E293B',
-    flex: 1,
-  },
-  infoValueHighlight: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0F172A',
-    flex: 1,
-  },
-
-  // Warning Alert Box
-  warningAlertBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#FFFBEB',
+  receipt: {
+    height: 216,
+    width: '100%',
+    backgroundColor: '#F1F5FB',
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: 8,
-    padding: 8,
-  },
-  warningAlertText: {
-    fontSize: 11,
-    color: '#92400E',
-    flex: 1,
-    lineHeight: 16,
-  },
-
-  // Attached Photos Thumbnails
-  cardThumbsSection: {
-    gap: 6,
-    marginTop: 4,
-  },
-  thumbsSectionTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#475569',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  cardThumbsRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  thumbCard: {
-    width: 90,
-    height: 75,
-    borderRadius: 8,
-    borderWidth: 1.5,
-    borderColor: '#BFDBFE',
-    backgroundColor: '#EFF6FF',
+    borderColor: '#E0E8F5',
     overflow: 'hidden',
-    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  thumbCardOdo: {
-    borderColor: '#FDE68A',
-    backgroundColor: '#FFFBEB',
-  },
-  thumbImage: {
+  receiptImage: {
     width: '100%',
     height: '100%',
   },
-  thumbTagBadge: {
+  receiptExpand: {
     position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(26, 86, 219, 0.9)',
-    flexDirection: 'row',
+    right: 8,
+    bottom: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 2,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DCE4F1',
   },
-  thumbTagOdo: {
-    backgroundColor: 'rgba(217, 119, 6, 0.9)',
+  receiptEmpty: {
+    alignItems: 'center',
+    gap: 8,
   },
-  thumbTagText: {
-    color: '#FFFFFF',
-    fontSize: 9,
+  factsStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 9,
+    backgroundColor: '#F4F7FC',
+  },
+  fact: {
+    flexGrow: 1,
+    minWidth: '23%',
+    gap: 3,
+  },
+  factLabel: {
+    fontSize: 11,
+    color: '#4C6289',
+  },
+  factValue: {
+    fontSize: 13,
+    color: '#17233B',
+    fontWeight: '700',
+  },
+  reviewNote: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 10,
+    borderRadius: 9,
+    backgroundColor: '#EDF3FF',
+    borderLeftWidth: 3,
+    borderLeftColor: '#8CA8E0',
+  },
+  noteCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  noteTitle: {
+    color: '#24479C',
+    fontSize: 12,
     fontWeight: '800',
-    letterSpacing: 0.5,
   },
-
-  // Quick Photo Buttons
-  photoButtonsRow: {
+  noteText: {
+    color: '#2D4164',
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  details: {
+    gap: 7,
+  },
+  detailRow: {
     flexDirection: 'row',
     gap: 8,
-    flexWrap: 'wrap',
   },
-  photoPillBtn: {
+  detailLabel: {
+    width: '34%',
+    fontSize: 12,
+    color: '#4C6289',
+  },
+  detailValue: {
     flex: 1,
-    minWidth: 140,
-    minHeight: 40,
+    fontSize: 12,
+    color: '#17233B',
+    fontWeight: '600',
+  },
+  toolsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    gap: 6,
+    flexWrap: 'wrap',
+    gap: 7,
   },
-  photoPillBill: {
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-  },
-  photoPillBillText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#1A56DB',
-    flexShrink: 1,
-  },
-  photoPillOdo: {
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-  },
-  photoPillOdoText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#B45309',
-    flexShrink: 1,
-  },
-
-  // Actions Row
   actionsRow: {
     flexDirection: 'row',
-    gap: 10,
-    paddingTop: 8,
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: '#E6EDF7',
   },
-  btn: {
-    flex: 1,
-    minHeight: 44,
+  approvalButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 11,
-    paddingHorizontal: 12,
-    borderRadius: 8,
     gap: 6,
-  },
-  btnReject: {
-    backgroundColor: '#FEF2F2',
+    minHeight: 44,
+    maxWidth: '100%',
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    backgroundColor: '#F5F8FE',
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: '#D7E3F7',
   },
-  btnRejectText: {
-    color: '#DC2626',
-    fontWeight: '700',
+  approvalButtonText: {
+    flexShrink: 1,
     fontSize: 13,
-  },
-  btnApprove: {
-    backgroundColor: '#16A34A',
-  },
-  btnApproveText: {
-    color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 13,
+    textAlign: 'center',
+    color: '#24479C',
   },
-  btnLink: {
-    backgroundColor: '#2563EB',
+  buttonGrow: {
+    flexGrow: 1,
+    flexBasis: 118,
+    width: 'auto',
   },
-  btnLinkText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
+  primaryButton: {
+    backgroundColor: '#1E4FBF',
+    borderColor: '#1E4FBF',
   },
-  btnRevoke: {
-    backgroundColor: '#FEF2F2',
+  rejectButton: {
+    backgroundColor: '#FFF2F3',
+    borderColor: '#EABCC1',
+  },
+  disabledButton: {
+    opacity: 0.65,
+  },
+  skipButton: {
+    minHeight: 48,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: '#C6D5EF',
+    backgroundColor: '#FFFFFF',
   },
-  btnRevokeText: {
-    color: '#DC2626',
-    fontWeight: '700',
-    fontSize: 13,
+  emptyBox: {
+    alignItems: 'center',
+    paddingVertical: 32,
+    gap: 10,
+  },
+  emptyIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#E6EEFD',
+  },
+  emptyTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    color: '#17233B',
+  },
+  emptySubtitle: {
+    fontSize: 14,
+    textAlign: 'center',
+    color: '#4C6289',
+  },
+  emptyActions: {
+    width: '100%',
+    marginTop: 4,
   },
 
   // Filter Picker Modal
@@ -2542,7 +2168,7 @@ const s = StyleSheet.create({
     fontWeight: '700',
   },
   viewerApproveBtn: {
-    backgroundColor: '#16A34A',
+    backgroundColor: '#1A56DB',
   },
   viewerApproveText: {
     color: '#FFFFFF',
@@ -2796,7 +2422,7 @@ const s = StyleSheet.create({
   filesPreviewTitle: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#16A34A',
+    color: '#3156A3',
   },
   fileThumbBox: {
     width: 60,
@@ -2836,7 +2462,7 @@ const s = StyleSheet.create({
     fontWeight: '500',
   },
   successText: {
-    color: '#16A34A',
+    color: '#3156A3',
     fontSize: 12,
     fontWeight: '700',
   },
