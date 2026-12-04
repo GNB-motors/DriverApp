@@ -19,7 +19,6 @@ import DateField from "./DateField";
 import FuelLogFormScreen from "../../screens/driver/fuel/FuelLogFormScreen";
 import DigiLockerVerifyCard from "../../components/DigiLockerVerifyCard";
 import { useLanguage } from "../../context/LanguageContext";
-import { CardListSkeleton } from "../components/SkeletonLoader";
 const labels = {
   fuel: "Fuel history",
   bills: "Workshop bills",
@@ -126,10 +125,10 @@ export function RecordList({ navigation, route }) {
         kind === "issues"
           ? service.ownIssues(page)
           : service.workflowList(
-              kind,
-              page,
-              kind === "documents" ? scope : undefined,
-            );
+            kind,
+            page,
+            kind === "documents" ? scope : undefined,
+          );
       job
         .then((value) => {
           if (active) {
@@ -319,7 +318,7 @@ export function RecordList({ navigation, route }) {
           ]}
         />
       )}
-      {busy && <CardListSkeleton count={3} />}
+      {busy && <AppText muted>Loading records…</AppText>}
       {error && (
         <>
           <AppText color={colors.error}>{error}</AppText>
@@ -471,7 +470,7 @@ export function RecordDetail({ navigation, route }) {
       });
       setRecord(updated);
       setEditing(false);
-      refresh().catch(() => {});
+      refresh().catch(() => { });
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -484,7 +483,7 @@ export function RecordDetail({ navigation, route }) {
       setError("");
       try {
         await service.deleteDriverDocument(id);
-        refresh().catch(() => {});
+        refresh().catch(() => { });
         navigation.goBack();
       } catch (failure) {
         setError(failure.message);
@@ -837,7 +836,8 @@ function OtherOperationalForm({ navigation, route }) {
   const { user } = useAuth();
   const kind = kindFor(route);
   const org = typeof user.orgId === "object" ? user.orgId?._id : user.orgId;
-  const draftKey = `workflow:${org}:${user._id}:${kind}:${route.params?.tripId || route.params?.ticketId || route.params?.scope || ""}`;
+  const fixedDocType = route.params?.docType || null;
+  const draftKey = `workflow:${org}:${user._id}:${kind}:${route.params?.tripId || route.params?.ticketId || route.params?.scope || ""}:${fixedDocType || ""}`;
   const [fields, setFields] = useState({
     station: "",
     litres: "",
@@ -847,7 +847,9 @@ function OtherOperationalForm({ navigation, route }) {
     odometerReading: "",
     refuelTime: new Date().toISOString(),
     scope: route.params?.scope || "personal",
-    docType: "AUTO",
+    docType:
+      fixedDocType ||
+      ((route.params?.scope || "personal") === "vehicle" ? "RC" : "DRIVER_LICENSE"),
     expiryDate: "",
     title: "",
     description: "",
@@ -900,7 +902,7 @@ function OtherOperationalForm({ navigation, route }) {
         if (
           camera &&
           (await ImagePicker.requestCameraPermissionsAsync()).status !==
-            "granted"
+          "granted"
         )
           throw new Error("Camera permission is required to take a photo.");
         result = await (
@@ -1023,7 +1025,7 @@ function OtherOperationalForm({ navigation, route }) {
     <AttachmentPicker
       title={
         { fuel: "Fuel receipt", bills: "Workshop bill", documents: "Document" }[
-          kind
+        kind
         ] || "Attachment"
       }
       hint={
@@ -1119,32 +1121,55 @@ function OtherOperationalForm({ navigation, route }) {
               {warning ? <AppText muted>{warning}</AppText> : null}
               {kind === "documents" && (
                 <>
-                  <Select
-                    label="Document owner"
-                    value={fields.scope}
-                    onChange={(value) => {
-                      update("scope", value);
-                      update("docType", "AUTO");
-                    }}
-                    disabled={locked}
-                    values={[
-                      ["personal", "My document"],
-                      ["vehicle", "Assigned truck"],
-                    ]}
-                  />
-                  <Select
-                    label="Document type"
-                    value={fields.docType}
-                    onChange={(value) => update("docType", value)}
-                    disabled={locked}
-                    values={[
-                      ["AUTO", "Detect from photo"],
-                      ...(fields.scope === "personal"
+                  {fixedDocType ? (
+                    <View style={{ gap: 8 }}>
+                      <AppText variant="label" muted>
+                        Document owner
+                      </AppText>
+                      <View style={detailStyles.readOnlyField}>
+                        <AppText weight="semibold">
+                          {fields.scope === "vehicle" ? "Assigned truck" : "My document"}
+                        </AppText>
+                      </View>
+                    </View>
+                  ) : (
+                    <Select
+                      label="Document owner"
+                      value={fields.scope}
+                      onChange={(value) => {
+                        update("scope", value);
+                        update("docType", value === "vehicle" ? "RC" : "DRIVER_LICENSE");
+                      }}
+                      disabled={locked}
+                      values={[
+                        ["personal", "My document"],
+                        ["vehicle", "Assigned truck"],
+                      ]}
+                    />
+                  )}
+                  {fixedDocType ? (
+                    <View style={{ gap: 8 }}>
+                      <AppText variant="label" muted>
+                        Document type
+                      </AppText>
+                      <View style={detailStyles.readOnlyField}>
+                        <AppText weight="semibold">
+                          {String(fields.docType).replaceAll("_", " ")}
+                        </AppText>
+                      </View>
+                    </View>
+                  ) : (
+                    <Select
+                      label="Document type"
+                      value={fields.docType}
+                      onChange={(value) => update("docType", value)}
+                      disabled={locked}
+                      values={(fields.scope === "personal"
                         ? ["DRIVER_LICENSE", "PAN", "AADHAAR"]
                         : ["RC", "PUC", "FITNESS_CERTIFICATE"]
-                      ).map((value) => [value, value.replaceAll("_", " ")]),
-                    ]}
-                  />
+                      ).map((value) => [value, value.replaceAll("_", " ")])}
+                    />
+                  )}
                   <DateField
                     label="Expiry date (optional)"
                     includeTime={false}
@@ -1773,5 +1798,14 @@ const detailStyles = StyleSheet.create({
     borderRadius: 16,
     paddingVertical: 12,
     paddingHorizontal: 16,
+  },
+  readOnlyField: {
+    minHeight: 50,
+    justifyContent: "center",
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
   },
 });

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useAuth } from '../../context/AuthContext';
@@ -42,10 +42,17 @@ export function MoreScreen({ navigation }) {
     { label: t('notifications'), meta: status?.notifications ? t('on') : t('off'), iconName: 'notifications-outline', ok: !!status?.notifications, onPress: () => openFixSettings({ ...status, locationOk: true, gpsOn: true, notifications: status?.notifications }) },
     { label: t('helpSupport'), iconName: 'help-circle-outline', onPress: () => navigation.navigate('Driver help') },
   ];
-  const confirmLogout = () => Alert.alert(t('logout'), t('logoutConfirm'), [
-    { text: t('cancel'), style: 'cancel' },
-    { text: t('logout'), style: 'destructive', onPress: () => logout().catch(() => {}) },
-  ]);
+  const confirmLogout = () => {
+    if (Platform.OS === 'web') {
+      // eslint-disable-next-line no-undef
+      if (window.confirm(t('logoutConfirm'))) logout().catch(() => {});
+      return;
+    }
+    Alert.alert(t('logout'), t('logoutConfirm'), [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t('logout'), style: 'destructive', onPress: () => logout().catch(() => {}) },
+    ]);
+  };
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
     <AppHeader navigation={navigation} />
@@ -75,17 +82,25 @@ export function MoreScreen({ navigation }) {
           ))}
         </View>
       </View>
-      <Pressable onPress={confirmLogout} accessibilityRole="button" style={st.logout}>
-        <Txt size={15} weight="bold" color={c.badInk} center>{t('logout')}</Txt>
+      <Pressable
+        onPress={confirmLogout}
+        accessibilityRole="button"
+        accessibilityLabel={t('logout')}
+        style={({ pressed }) => [st.logout, pressed && { opacity: 0.85 }]}
+      >
+        <Ionicons name="log-out-outline" size={20} color={c.badInk} />
+        <Txt size={16} weight="bold" color={c.badInk}>{t('logout')}</Txt>
       </Pressable>
     </Page>
     </View>
   );
 }
 
-const maskMobile = (mobile) => {
-  const digits = String(mobile || '').replace(/\D/g, '').slice(-10);
-  return digits.length === 10 ? `+91 ••••• ••${digits.slice(-3)}` : '—';
+const formatMobile = (mobile) => {
+  const raw = String(mobile || '').trim();
+  const digits = raw.replace(/\D/g, '').slice(-10);
+  if (digits.length === 10) return `+91 ${digits}`;
+  return raw || '—';
 };
 
 function Detail({ label, value }) {
@@ -109,7 +124,16 @@ export function ProfileScreen({ navigation }) {
   const name = driverName(user);
   const vehicle = data?.vehicle;
   const licence = docs?.data?.find((row) => row?.type === 'DRIVER_LICENSE');
-  const licenceValue = !licence?.doc ? t('notUploaded') : licence?.state?.expiry ? fmtLongDate(licence.state.expiry, lang) : t('valid');
+  const licenceExpiry =
+    licence?.state?.expiry ||
+    licence?.doc?.expiryDate ||
+    licence?.doc?.ocrData?.processedData?.expiryDate ||
+    licence?.doc?.ocrData?.processedData?.validTill ||
+    null;
+  const formattedLicenceDate = licenceExpiry ? fmtLongDate(licenceExpiry, lang) : '';
+  const licenceValue = !licence?.doc
+    ? t('notUploaded')
+    : formattedLicenceDate || t('notSet');
   const assigned = mileage?.data?.assignedVehicle;
   const range = assigned?.expectedGoodRange;
   const expected = range ? `${fmtNumber(range[0])}–${fmtNumber(range[1])} km/L` : assigned?.expectedKmPerL ? `${fmtNumber(assigned.expectedKmPerL)} km/L` : t('notSet');
@@ -134,7 +158,7 @@ export function ProfileScreen({ navigation }) {
       <Card style={{ marginTop: 16, paddingBottom: 4 }}>
         <Txt size={16} weight="bold">{t('driverDetails')}</Txt>
         <View style={st.details}>
-          <Detail label={t('mobile')} value={maskMobile(user?.mobileNumber || user?.phone)} />
+          <Detail label={t('mobile')} value={formatMobile(user?.mobileNumber || user?.phone)} />
           <Detail label={t('licenceValid')} value={docs.loading && !docs.data ? '…' : licenceValue} />
           <Detail label={t('joined')} value={user?.createdAt ? fmtMonthYear(user.createdAt, lang) : '—'} />
           <Detail label={t('language')} value={LANGUAGE_NAMES[language] || 'English'} />
@@ -195,7 +219,7 @@ export function DocumentsScreen({ navigation }) {
   const first = attentionDocs(rows)[0];
   const open = (row) => (row?.doc
     ? navigation.navigate('Document detail', { kind: 'documents', id: row.doc.id || row.doc._id })
-    : navigation.navigate('Upload document', { scope: row?.scope }));
+    : navigation.navigate('Upload document', { scope: row?.scope, docType: row?.type }));
   return (
     <Page scroll top={20} padding={16} refreshControl={<RefreshControl refreshing={docs.loading && !!docs.data} onRefresh={docs.reload} />}>
       <StatusBar style="dark" />
@@ -242,7 +266,7 @@ const st = StyleSheet.create({
   avatar: { width: 52, height: 52, borderRadius: 26, backgroundColor: c.tint, alignItems: 'center', justifyContent: 'center' },
   sectionLabel: { marginHorizontal: 4, marginBottom: 8 },
   group: { borderRadius: r.big, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, overflow: 'hidden' },
-  logout: { marginTop: 18, minHeight: 44, justifyContent: 'center' },
+  logout: { marginTop: 20, minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: r.big, backgroundColor: c.badBg, borderWidth: 1, borderColor: c.badBorder },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   identity: { alignItems: 'center', gap: 8, paddingVertical: 8, marginTop: 16 },
   avatarLarge: { width: 84, height: 84, borderRadius: 42, backgroundColor: c.tint, alignItems: 'center', justifyContent: 'center' },

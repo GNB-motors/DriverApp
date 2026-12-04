@@ -107,6 +107,7 @@ function DriverStack() {
       <Stack.Screen name="ERP trips" component={ErpTripsScreen} />
       <Stack.Screen name="ERP trip" component={ErpTripScreen} />
       <Stack.Screen name="Trip detail" component={Screens.TripDetail} />
+      <Stack.Screen name="Trip log" component={Screens.DriverTripLog} />
       <Stack.Screen name="Alert detail" component={Screens.AlertDetail} />
       {['Add fuel', 'Report issue', 'Workshop bill', 'Upload document', 'New support ticket', 'Reply to support'].map((name) => <Stack.Screen key={name} name={name} component={Operations.OperationalForm} />)}
       <Stack.Screen name="Explain a stop" component={StopReasonsScreen} />
