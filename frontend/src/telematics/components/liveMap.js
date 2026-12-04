@@ -15,6 +15,16 @@ export const INDIA_REGION = {
   longitudeDelta: 31,
 };
 
+export function truckCloseUpBounds({ latitude, longitude }) {
+  const margin = 0.008;
+  return {
+    south: latitude - margin,
+    north: latitude + margin,
+    west: longitude - margin,
+    east: longitude + margin,
+  };
+}
+
 // Frame the active trucks cleanly in view: tight city/highway view for one truck,
 // or bounded overview for a spread-out fleet without forcing an all-India zoom.
 export function fleetOverview(coordinates) {
@@ -28,12 +38,11 @@ export function fleetOverview(coordinates) {
   const latSpan = north - south;
   const lngSpan = east - west;
   const MIN_DELTA = 0.14;
-  const MAX_DELTA = 28;
   return {
     latitude: (south + north) / 2,
     longitude: (west + east) / 2,
-    latitudeDelta: Math.min(MAX_DELTA, Math.max(MIN_DELTA, latSpan * 1.45)),
-    longitudeDelta: Math.min(MAX_DELTA, Math.max(MIN_DELTA, lngSpan * 1.45)),
+    latitudeDelta: Math.max(MIN_DELTA, latSpan * 1.45),
+    longitudeDelta: Math.max(MIN_DELTA, lngSpan * 1.45),
   };
 }
 

@@ -1,12 +1,13 @@
 import React, {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { View, StyleSheet } from "react-native";
+import { Platform, View, StyleSheet } from "react-native";
 import MapView, { Marker } from "react-native-maps";
 import { SvgXml } from "react-native-svg";
 import { AppText, colors, elevation } from "../../components/ui";
@@ -17,6 +18,7 @@ import {
   MARKER_SIZE,
   fleetOverview,
   markerHeading,
+  truckCloseUpBounds,
 } from "./liveMap";
 import { truckSvg } from "./truckIcon";
 import { clusterVehicles } from "./clustering";
@@ -25,6 +27,10 @@ const PLATE_GAP = 4;
 const PLATE_HEIGHT = 22;
 const FOCUS_DELTA = 2;
 const EDGE = { top: 24, right: 24, bottom: 24, left: 24 };
+const cornersOf = ({ south, west, north, east }) => [
+  { latitude: south, longitude: west },
+  { latitude: north, longitude: east },
+];
 
 function TruckMarker({ vehicle, selected, onPress }) {
   const heading = markerHeading(vehicle);
@@ -48,7 +54,7 @@ function TruckMarker({ vehicle, selected, onPress }) {
       anchor={{ x: 0.5, y: MARKER_SIZE / 2 / height }}
       onPress={() => onPress(vehicle)}
       tracksViewChanges={tracking}
-      zIndex={selected ? 1000 : vehicle.status === "moving" ? 500 : 100}
+      zIndex={selected ? 3000 : vehicle.status === "moving" ? 500 : 100}
     >
       <View style={[styles.marker, { height }]}>
         <SvgXml xml={xml} width={MARKER_SIZE} height={MARKER_SIZE} />
@@ -86,7 +92,7 @@ function ClusterMarker({ cluster, onPress }) {
       anchor={{ x: 0.5, y: 0.5 }}
       onPress={() => onPress(cluster)}
       tracksViewChanges={tracking}
-      zIndex={2000 + cluster.count}
+      zIndex={2000 + Math.min(cluster.count, 999)}
     >
       <View
         style={[
@@ -116,6 +122,7 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
   {
     vehicles,
     selectedId,
+    overviewKey = "",
     onSelectVehicle,
     onClearSelection,
     satellite = false,
@@ -130,13 +137,16 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
   const [mapReady, setMapReady] = useState(false);
   const lastFittedSignature = useRef(null);
   const intro = useRef(null);
+  const pendingFocus = useRef(null);
   useEffect(() => () => clearTimeout(intro.current), []);
 
-  const fit = (coordinates, animated = true) =>
+  const fit = useCallback((coordinates, animated = true) =>
     map.current?.fitToCoordinates(coordinates, {
-      edgePadding: EDGE,
+      edgePadding: Platform.OS === "ios"
+        ? { ...EDGE, top: EDGE.top + topInset, bottom: EDGE.bottom + bottomInset }
+        : EDGE,
       animated,
-    });
+    }), [topInset, bottomInset]);
 
   const frameVehicles = useMemo(
     () => (list, animated = true) => {
@@ -149,83 +159,97 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
         return;
       }
       if (coords.length === 1) {
-        map.current.animateToRegion(
-          {
-            ...coords[0],
-            latitudeDelta: 0.08,
-            longitudeDelta: 0.08,
-          },
-          animated ? 550 : 0,
-        );
+        fit(cornersOf(truckCloseUpBounds(coords[0])), animated);
         return;
       }
-      const overview = fleetOverview(coords);
-      if (overview) {
-        map.current.animateToRegion(overview, animated ? 600 : 0);
-      } else {
-        fit(coords, animated);
-      }
+      const { latitude, longitude, latitudeDelta, longitudeDelta } = fleetOverview(coords);
+      fit(cornersOf({
+        south: latitude - latitudeDelta / 2,
+        north: latitude + latitudeDelta / 2,
+        west: longitude - longitudeDelta / 2,
+        east: longitude + longitudeDelta / 2,
+      }), animated);
     },
-    [],
+    [fit],
   );
 
   const vehicleSignature = useMemo(
     () =>
-      vehicles
+      `${overviewKey}:${vehicles
         .map((v) => String(v.id))
         .sort()
-        .join(","),
-    [vehicles],
+        .join(",")}`,
+    [overviewKey, vehicles],
   );
 
-  const onMapReadyHandler = () => {
-    setMapReady(true);
-    if (vehicles.length > 0) {
-      lastFittedSignature.current = vehicleSignature;
-      intro.current = setTimeout(() => frameVehicles(vehicles, true), 150);
-    } else {
-      lastFittedSignature.current = "";
-      fit(INDIA_CORNERS, false);
-    }
-  };
+  const selectedVehicle = vehicles.find((vehicle) => vehicle.id === selectedId);
 
-  // Auto-frame vehicles whenever they finish loading asynchronously or filter/branch changes.
-  useEffect(() => {
-    if (!mapReady || !map.current) return;
-    if (!vehicles.length) return;
-    if (lastFittedSignature.current === vehicleSignature) return;
-    lastFittedSignature.current = vehicleSignature;
+  const focus = useCallback((vehicle, { closeUp = false } = {}) => {
     clearTimeout(intro.current);
-    intro.current = setTimeout(() => frameVehicles(vehicles, true), 180);
-  }, [mapReady, vehicleSignature, vehicles, frameVehicles]);
+    if (!mapReady) {
+      pendingFocus.current = { id: vehicle.id, closeUp };
+      return;
+    }
+    if (closeUp) {
+      fit(cornersOf(truckCloseUpBounds(vehicle.coordinates)));
+      return;
+    }
+    const { latitudeDelta, longitudeDelta } = region.current;
+    const scale = Math.min(1, FOCUS_DELTA / Math.max(latitudeDelta, 0.02));
+    map.current?.animateToRegion(
+      {
+        ...vehicle.coordinates,
+        latitudeDelta: Math.min(0.18, Math.max(0.02, latitudeDelta * scale)),
+        longitudeDelta: Math.min(0.18, Math.max(0.02, longitudeDelta * scale)),
+      },
+      500,
+    );
+  }, [fit, mapReady]);
+
+  useEffect(() => {
+    clearTimeout(intro.current);
+    if (!mapReady) return;
+    const pending = pendingFocus.current;
+    pendingFocus.current = null;
+    if (selectedVehicle) {
+      if (pending?.id === selectedVehicle.id) focus(selectedVehicle, pending);
+      return;
+    }
+    if (lastFittedSignature.current === vehicleSignature) return;
+    intro.current = setTimeout(() => {
+      lastFittedSignature.current = vehicleSignature;
+      frameVehicles(vehicles, true);
+    }, 150);
+  }, [mapReady, selectedVehicle, vehicleSignature, vehicles, frameVehicles, focus]);
 
   useImperativeHandle(
     ref,
     () => ({
-      showIndia: () => fit(INDIA_CORNERS),
+      showIndia: () => {
+        clearTimeout(intro.current);
+        pendingFocus.current = null;
+        if (!mapReady) return;
+        lastFittedSignature.current = vehicleSignature;
+        fit(INDIA_CORNERS);
+      },
       showFleet: () => {
-        if (vehicles.length) frameVehicles(vehicles, true);
+        clearTimeout(intro.current);
+        pendingFocus.current = null;
+        if (!mapReady) return;
+        lastFittedSignature.current = vehicleSignature;
+        frameVehicles(vehicles, true);
       },
-      // Zooms in to roughly district level when far out; never zooms back out.
-      focus: (vehicle) => {
-        const { latitudeDelta, longitudeDelta } = region.current;
-        const scale = Math.min(1, FOCUS_DELTA / Math.max(latitudeDelta, 0.02));
-        map.current?.animateToRegion(
-          {
-            ...vehicle.coordinates,
-            latitudeDelta: Math.min(0.18, Math.max(0.02, latitudeDelta * scale)),
-            longitudeDelta: Math.min(0.18, Math.max(0.02, longitudeDelta * scale)),
-          },
-          500,
-        );
-      },
+      focus,
     }),
-    [vehicles, frameVehicles],
+    [vehicles, vehicleSignature, frameVehicles, fit, focus, mapReady],
   );
 
   const clusteredItems = useMemo(
-    () => clusterVehicles(vehicles, currentRegion),
-    [vehicles, currentRegion],
+    () => clusterVehicles(
+      selectedVehicle ? vehicles.filter((vehicle) => vehicle !== selectedVehicle) : vehicles,
+      currentRegion,
+    ),
+    [vehicles, currentRegion, selectedVehicle],
   );
 
   const handleClusterPress = (cluster) => {
@@ -268,7 +292,7 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
       ref={map}
       style={StyleSheet.absoluteFill}
       initialRegion={INDIA_REGION}
-      onMapReady={onMapReadyHandler}
+      onMapReady={() => setMapReady(true)}
       onRegionChangeComplete={(next) => {
         region.current = next;
         setCurrentRegion(next);
@@ -299,11 +323,13 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
           <TruckMarker
             key={item.vehicle.id}
             vehicle={item.vehicle}
-            selected={item.vehicle.id === selectedId}
             onPress={onSelectVehicle}
           />
         );
       })}
+      {selectedVehicle && (
+        <TruckMarker key={selectedVehicle.id} vehicle={selectedVehicle} selected onPress={onSelectVehicle} />
+      )}
     </MapView>
   );
 });
