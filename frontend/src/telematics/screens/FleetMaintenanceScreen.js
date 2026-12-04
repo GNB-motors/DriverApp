@@ -12,6 +12,7 @@ import {
   Modal,
   Platform,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -501,6 +502,37 @@ function FleetMaintenanceContent({ navigation }) {
   const openRepairsCount = (repairRecords || []).filter((r) => r?.status !== 'RESOLVED').length;
   const resolvedRepairsCount = (repairRecords || []).filter((r) => r?.status === 'RESOLVED').length;
 
+  const searchPlaceholder = {
+    UPCOMING: 'Search by truck plate',
+    SERVICE: 'Search service records',
+    REPAIR: 'Search repairs and issues',
+  }[activeTab];
+  const tabFilter = {
+    UPCOMING: { title: 'Filter Predictions', options: UPCOMING_FILTERS, value: upcomingFilter, onSelect: setUpcomingFilter },
+    SERVICE: { title: 'Filter Service Category', options: SERVICE_CATEGORIES, value: serviceFilter, onSelect: setServiceFilter },
+    REPAIR: { title: 'Filter Repair Issues', options: REPAIR_FILTERS, value: repairFilter, onSelect: setRepairFilter },
+  }[activeTab];
+  const filterLabel = tabFilter.options.find((option) => option.id === tabFilter.value)?.label;
+  const hasActiveFilter = tabFilter.value !== 'ALL';
+  const metrics = {
+    UPCOMING: [
+      { label: 'Tracked', value: upcomingRecords.length },
+      { label: 'Overdue', value: overdueCount, color: '#DC2626' },
+      { label: 'Due Soon', value: dueSoonCount, color: '#EA580C' },
+      { label: 'On Track', value: onTrackCount, color: '#16A34A' },
+    ],
+    SERVICE: [
+      { label: 'Total Services', value: summary?.total || serviceRecords.length },
+      { label: 'Total Cost', value: formatMoney(summary?.totalAmount), color: '#1A56DB' },
+      { label: 'Last 30 Days', value: formatMoney(summary?.last30), color: '#0284C7' },
+    ],
+    REPAIR: [
+      { label: 'Total Issues', value: summary?.total || repairRecords.length },
+      { label: 'Open Issues', value: openRepairsCount, color: '#DC2626' },
+      { label: 'Resolved', value: resolvedRepairsCount, color: '#16A34A' },
+    ],
+  }[activeTab];
+
   return (
     <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
       {/* R24 Flat Header w/ + Log pill */}
@@ -525,88 +557,92 @@ function FleetMaintenanceContent({ navigation }) {
         }
       />
 
-      {/* 3 Main Tabs */}
-      <View style={s.tabContainer}>
-        {[
-          { id: 'UPCOMING', label: 'Upcoming Service', icon: 'calendar-outline' },
-          { id: 'SERVICE', label: 'Service Records', icon: 'speedometer-outline' },
-          { id: 'REPAIR', label: 'Repairs & Issues', icon: 'build-outline' },
-        ].map((tab) => {
-          const isSel = activeTab === tab.id;
-          return (
-            <TouchableOpacity
-              key={tab.id}
-              style={[s.tabButton, isSel && s.tabButtonActive]}
-              onPress={() => handleTabSwitch(tab.id)}
-              activeOpacity={0.8}
-            >
-              <Ionicons name={tab.icon} size={15} color={isSel ? '#1A56DB' : '#64748B'} />
-              <Text style={[s.tabButtonText, isSel && s.tabButtonTextActive]}>{tab.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
+      <View style={s.headerControls}>
+        <View style={s.searchRow}>
+          <View style={s.searchBox}>
+            <Ionicons name="search-outline" size={17} color="#53709D" />
+            <TextInput
+              style={s.searchInput}
+              accessibilityLabel={searchPlaceholder}
+              placeholder={searchPlaceholder}
+              placeholderTextColor="#64748B"
+              value={search}
+              onChangeText={setSearch}
+              autoCorrect={false}
+            />
+            {search ? (
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')} hitSlop={8}>
+                <Ionicons name="close-circle" size={17} color="#53709D" />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={filterLabel ? `${tabFilter.title}, ${filterLabel}` : tabFilter.title}
+            accessibilityState={{ expanded: dropdownModalOpen }}
+            style={[s.dropdownPill, hasActiveFilter && s.dropdownPillActive]}
+            onPress={() => {
+              Keyboard.dismiss();
+              setDropdownModalOpen(true);
+            }}
+            activeOpacity={0.8}
+          >
+            <Text style={s.dropdownPillText}>Filter</Text>
+            <Ionicons name="chevron-down" size={14} color="#1A56DB" />
+            {hasActiveFilter && <View style={s.filterDot} />}
+          </TouchableOpacity>
+        </View>
+        <View style={s.tabContainer} accessibilityRole="tablist">
+          {[
+            { id: 'UPCOMING', label: 'Upcoming Service', icon: 'calendar-outline' },
+            { id: 'SERVICE', label: 'Service Records', icon: 'speedometer-outline' },
+            { id: 'REPAIR', label: 'Repairs & Issues', icon: 'build-outline' },
+          ].map((tab) => {
+            const isSel = activeTab === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                accessibilityRole="tab"
+                accessibilityLabel={tab.label}
+                accessibilityState={{ selected: isSel }}
+                style={[s.tabButton, isSel && s.tabButtonActive]}
+                onPress={() => handleTabSwitch(tab.id)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name={tab.icon} size={15} color={isSel ? '#1A56DB' : '#64748B'} />
+                <Text style={[s.tabButtonText, isSel && s.tabButtonTextActive]}>{tab.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
 
       <ScrollView
         contentContainerStyle={s.scrollContent}
+        keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadTabData(true)} colors={['#1A56DB']} />}
       >
+        <View style={s.kpiRow}>
+          {metrics.map(({ label, value, color }) => (
+            <View key={label} style={s.kpiCard}>
+              <Text
+                style={[s.kpiVal, color && { color }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+              >
+                {value}
+              </Text>
+              <Text style={s.kpiLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{label}</Text>
+            </View>
+          ))}
+        </View>
+
         {/* =====================================================================
             TAB 1: UPCOMING SERVICE
         ===================================================================== */}
         {activeTab === 'UPCOMING' && (
-          <View style={{ gap: 14 }}>
-            {/* KPI Metrics */}
-            <View style={s.kpiRow}>
-              <View style={s.kpiCard}>
-                <Text style={s.kpiVal}>{upcomingRecords.length}</Text>
-                <Text style={s.kpiLabel}>Tracked</Text>
-              </View>
-              <View style={s.kpiCard}>
-                <Text style={[s.kpiVal, { color: '#DC2626' }]}>{overdueCount}</Text>
-                <Text style={s.kpiLabel}>Overdue</Text>
-              </View>
-              <View style={s.kpiCard}>
-                <Text style={[s.kpiVal, { color: '#EA580C' }]}>{dueSoonCount}</Text>
-                <Text style={s.kpiLabel}>Due Soon</Text>
-              </View>
-              <View style={s.kpiCard}>
-                <Text style={[s.kpiVal, { color: '#16A34A' }]}>{onTrackCount}</Text>
-                <Text style={s.kpiLabel}>On Track</Text>
-              </View>
-            </View>
-
-            {/* Filter Row: Search & Status Dropdown */}
-            <View style={s.actionFilterRow}>
-              <View style={s.searchBox}>
-                <Ionicons name="search-outline" size={16} color="#64748B" style={{ marginRight: 6 }} />
-                <TextInput
-                  style={s.searchInput}
-                  placeholder="Filter by plate number..."
-                  placeholderTextColor="#94A3B8"
-                  value={search}
-                  onChangeText={setSearch}
-                />
-                {search ? (
-                  <TouchableOpacity onPress={() => setSearch('')}>
-                    <Ionicons name="close-circle" size={16} color="#94A3B8" />
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-
-              {/* Status Dropdown Filter Pill */}
-              <TouchableOpacity
-                style={s.dropdownPill}
-                onPress={() => setDropdownModalOpen(true)}
-                activeOpacity={0.8}
-              >
-                <Text style={s.dropdownPillText} numberOfLines={1}>
-                  {UPCOMING_FILTERS.find((f) => f.id === upcomingFilter)?.label || 'Filter'}
-                </Text>
-                <Ionicons name="chevron-down" size={14} color="#1A56DB" />
-              </TouchableOpacity>
-            </View>
-
+          <View style={s.tabContent}>
             {/* List */}
             {loading ? (
               <CardListSkeleton count={4} />
@@ -697,56 +733,15 @@ function FleetMaintenanceContent({ navigation }) {
             TAB 2: SERVICE RECORDS
         ===================================================================== */}
         {activeTab === 'SERVICE' && (
-          <View style={{ gap: 14 }}>
-            {/* KPI Metrics */}
-            <View style={s.kpiRow}>
-              <View style={s.kpiCard}>
-                <Text style={s.kpiVal}>{summary?.total || serviceRecords.length}</Text>
-                <Text style={s.kpiLabel}>Total Services</Text>
-              </View>
-              <View style={s.kpiCard}>
-                <Text style={[s.kpiVal, { color: '#1A56DB' }]}>{formatMoney(summary?.totalAmount)}</Text>
-                <Text style={s.kpiLabel}>Total Cost</Text>
-              </View>
-              <View style={s.kpiCard}>
-                <Text style={[s.kpiVal, { color: '#0284C7' }]}>{formatMoney(summary?.last30)}</Text>
-                <Text style={s.kpiLabel}>Last 30 Days</Text>
-              </View>
-            </View>
-
-            {/* Filter Row: Search, Category Dropdown & Add Button */}
-            <View style={s.actionFilterRow}>
-              <View style={s.searchBox}>
-                <Ionicons name="search-outline" size={16} color="#64748B" style={{ marginRight: 6 }} />
-                <TextInput
-                  style={s.searchInput}
-                  placeholder="Search service logs..."
-                  placeholderTextColor="#94A3B8"
-                  value={search}
-                  onChangeText={setSearch}
-                />
-              </View>
-
-              <TouchableOpacity
-                style={s.dropdownPill}
-                onPress={() => setDropdownModalOpen(true)}
-                activeOpacity={0.8}
-              >
-                <Text style={s.dropdownPillText} numberOfLines={1}>
-                  {SERVICE_CATEGORIES.find((f) => f.id === serviceFilter)?.label || 'Category'}
-                </Text>
-                <Ionicons name="chevron-down" size={14} color="#1A56DB" />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={s.primaryActionBtn}
-                onPress={() => openAddModal('SERVICE')}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="add" size={16} color="#FFFFFF" />
-                <Text style={s.primaryActionBtnText}>Add</Text>
-              </TouchableOpacity>
-            </View>
+          <View style={s.tabContent}>
+            <TouchableOpacity
+              style={s.primaryActionBtn}
+              onPress={() => openAddModal('SERVICE')}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="add" size={16} color="#FFFFFF" />
+              <Text style={s.primaryActionBtnText}>Add</Text>
+            </TouchableOpacity>
 
             {/* Service Records List */}
             {loading ? (
@@ -840,56 +835,15 @@ function FleetMaintenanceContent({ navigation }) {
             TAB 3: REPAIRS & BREAKDOWN ISSUES
         ===================================================================== */}
         {activeTab === 'REPAIR' && (
-          <View style={{ gap: 14 }}>
-            {/* KPI Metrics */}
-            <View style={s.kpiRow}>
-              <View style={s.kpiCard}>
-                <Text style={s.kpiVal}>{summary?.total || repairRecords.length}</Text>
-                <Text style={s.kpiLabel}>Total Issues</Text>
-              </View>
-              <View style={s.kpiCard}>
-                <Text style={[s.kpiVal, { color: '#DC2626' }]}>{openRepairsCount}</Text>
-                <Text style={s.kpiLabel}>Open Issues</Text>
-              </View>
-              <View style={s.kpiCard}>
-                <Text style={[s.kpiVal, { color: '#16A34A' }]}>{resolvedRepairsCount}</Text>
-                <Text style={s.kpiLabel}>Resolved</Text>
-              </View>
-            </View>
-
-            {/* Filter Row: Search, Priority Dropdown & Log Repair Button */}
-            <View style={s.actionFilterRow}>
-              <View style={s.searchBox}>
-                <Ionicons name="search-outline" size={16} color="#64748B" style={{ marginRight: 6 }} />
-                <TextInput
-                  style={s.searchInput}
-                  placeholder="Search repairs..."
-                  placeholderTextColor="#94A3B8"
-                  value={search}
-                  onChangeText={setSearch}
-                />
-              </View>
-
-              <TouchableOpacity
-                style={s.dropdownPill}
-                onPress={() => setDropdownModalOpen(true)}
-                activeOpacity={0.8}
-              >
-                <Text style={s.dropdownPillText} numberOfLines={1}>
-                  {REPAIR_FILTERS.find((f) => f.id === repairFilter)?.label || 'Priority / Status'}
-                </Text>
-                <Ionicons name="chevron-down" size={14} color="#1A56DB" />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[s.primaryActionBtn, { backgroundColor: '#EA580C' }]}
-                onPress={() => openAddModal('REPAIR')}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="add" size={16} color="#FFFFFF" />
-                <Text style={s.primaryActionBtnText}>Log</Text>
-              </TouchableOpacity>
-            </View>
+          <View style={s.tabContent}>
+            <TouchableOpacity
+              style={[s.primaryActionBtn, { backgroundColor: '#EA580C' }]}
+              onPress={() => openAddModal('REPAIR')}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="add" size={16} color="#FFFFFF" />
+              <Text style={s.primaryActionBtnText}>Log</Text>
+            </TouchableOpacity>
 
             {/* Repair Records List */}
             {loading ? (
@@ -1022,45 +976,28 @@ function FleetMaintenanceContent({ navigation }) {
       {/* =====================================================================
           MODAL 1: Filter Dropdown Selector (Bottom Sheet)
       ===================================================================== */}
-      <Modal visible={dropdownModalOpen} animationType="slide" transparent statusBarTranslucent onRequestClose={() => setDropdownModalOpen(false)}>
+      <Modal visible={dropdownModalOpen} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setDropdownModalOpen(false)}>
         <View style={s.modalOverlay}>
           <View style={[s.dropdownSheetCard, { paddingBottom: Math.max(insets.bottom, 24) }]}>
             <View style={s.modalHeader}>
-              <Text style={s.modalHeaderTitle}>
-                {activeTab === 'UPCOMING'
-                  ? 'Filter Predictions'
-                  : activeTab === 'SERVICE'
-                  ? 'Filter Service Category'
-                  : 'Filter Repair Issues'}
-              </Text>
+              <Text style={s.modalHeaderTitle}>{tabFilter.title}</Text>
               <TouchableOpacity onPress={() => setDropdownModalOpen(false)} style={s.modalCloseBtn}>
                 <Ionicons name="close" size={20} color="#64748B" />
               </TouchableOpacity>
             </View>
 
             <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
-              {(activeTab === 'UPCOMING'
-                ? UPCOMING_FILTERS
-                : activeTab === 'SERVICE'
-                ? SERVICE_CATEGORIES
-                : REPAIR_FILTERS
-              ).map((item) => {
-                const currentVal =
-                  activeTab === 'UPCOMING'
-                    ? upcomingFilter
-                    : activeTab === 'SERVICE'
-                    ? serviceFilter
-                    : repairFilter;
-                const isSel = currentVal === item.id;
+              {tabFilter.options.map((item) => {
+                const isSel = tabFilter.value === item.id;
 
                 return (
                   <TouchableOpacity
                     key={item.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: isSel }}
                     style={[s.dropdownItemRow, isSel && s.dropdownItemRowSelected]}
                     onPress={() => {
-                      if (activeTab === 'UPCOMING') setUpcomingFilter(item.id);
-                      else if (activeTab === 'SERVICE') setServiceFilter(item.id);
-                      else setRepairFilter(item.id);
+                      tabFilter.onSelect(item.id);
                       setDropdownModalOpen(false);
                     }}
                   >
@@ -1083,7 +1020,7 @@ function FleetMaintenanceContent({ navigation }) {
       {/* =====================================================================
           MODAL 2: Add Service / Log Repair Form Modal
       ===================================================================== */}
-      <Modal visible={addRecordModal.visible} animationType="slide" transparent statusBarTranslucent onRequestClose={() => setAddRecordModal((p) => ({ ...p, visible: false }))}>
+      <Modal visible={addRecordModal.visible} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setAddRecordModal((p) => ({ ...p, visible: false }))}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.modalOverlay}>
           <View style={[s.formModalCard, { paddingBottom: Math.max(insets.bottom, 24) }]}>
             <View style={s.modalHeader}>
@@ -1296,6 +1233,7 @@ function FleetMaintenanceContent({ navigation }) {
         animationType="slide"
         transparent
         statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => setVehiclePickerModalOpen(false)}
       >
         <View style={s.modalOverlay}>
@@ -1420,49 +1358,58 @@ const s = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
 
-  // Tabs
-  tabContainer: {
-    flexDirection: 'row',
+  headerControls: {
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 8,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
-    gap: 8,
+    gap: 7,
+  },
+  tabContainer: {
+    flexDirection: 'row',
+    gap: 6,
   },
   tabButton: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    minHeight: 54,
+    gap: 3,
+    paddingVertical: 5,
+    paddingHorizontal: 4,
+    minHeight: 47,
     borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'transparent',
     backgroundColor: '#F1F5F9',
   },
   tabButtonActive: {
     backgroundColor: '#EFF6FF',
-    borderWidth: 1,
     borderColor: '#BFDBFE',
   },
   tabButtonText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '700',
     color: '#64748B',
     textAlign: 'center',
     flexShrink: 1,
   },
   tabButtonTextActive: {
-    fontWeight: '700',
     color: '#1A56DB',
   },
 
   scrollContent: {
     padding: 16,
+    paddingTop: 10,
     paddingBottom: 40,
-    gap: 14,
+    gap: 10,
+  },
+  tabContent: {
+    gap: 10,
   },
 
   // KPI Row
@@ -1472,47 +1419,53 @@ const s = StyleSheet.create({
   },
   kpiCard: {
     flex: 1,
+    minWidth: 0,
+    minHeight: 52,
     backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
+    borderRadius: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 5,
     alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
   kpiVal: {
     fontSize: 16,
+    lineHeight: 19,
     fontWeight: '800',
     color: '#0F172A',
   },
   kpiLabel: {
     fontSize: 11,
+    lineHeight: 14,
+    textAlign: 'center',
     fontWeight: '600',
     color: '#64748B',
     marginTop: 2,
   },
 
-  // Action & Filter Bar
-  actionFilterRow: {
+  searchRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 8,
+    gap: 7,
   },
   searchBox: {
     flex: 1,
-    minWidth: 160,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#CBD5E1',
     paddingHorizontal: 10,
-    minHeight: 42,
+    minHeight: 44,
+    gap: 8,
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
+    paddingVertical: 0,
     fontSize: 12.5,
     color: '#0F172A',
   },
@@ -1521,13 +1474,25 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     backgroundColor: '#EFF6FF',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    minHeight: 42,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    minHeight: 44,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#BFDBFE',
-    maxWidth: 175,
+  },
+  dropdownPillActive: {
+    backgroundColor: '#E4EDFF',
+    borderColor: '#7399ED',
+  },
+  filterDot: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#1A56DB',
   },
   dropdownPillText: {
     fontSize: 12,
@@ -1540,6 +1505,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
+    alignSelf: 'flex-end',
     backgroundColor: '#1A56DB',
     paddingHorizontal: 16,
     paddingVertical: 9,
