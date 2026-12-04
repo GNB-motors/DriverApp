@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Pressable,
   ActivityIndicator,
   Modal,
   TextInput,
@@ -13,7 +12,6 @@ import {
   Alert,
   Platform,
   RefreshControl,
-  Dimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -24,8 +22,6 @@ import { CardListSkeleton } from '../components/SkeletonLoader';
 import { OnboardingEmptyCard } from '../components/OnboardingEmptyCard';
 import { useManagerData } from '../context/ManagerDataContext';
 import { useAuth } from '../../context/AuthContext';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 const STANDARD_DOC_TYPES = [
   { key: 'RC', label: 'Registration (RC)', icon: 'card-outline', desc: 'RTO Registration Certificate' },
@@ -558,8 +554,73 @@ export default function FleetDocumentsScreen({ navigation, route = {} }) {
 
       <ScrollView
         contentContainerStyle={[s.scrollContent, { paddingBottom: insets.bottom + 32 }]}
+        keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadDocuments(true)} />}
       >
+        {/* Search & Filter Bar */}
+        <View style={s.searchBarContainer}>
+          <Ionicons name="search-outline" size={18} color="#53709D" />
+          <TextInput
+            style={s.searchInput}
+            accessibilityLabel="Search truck papers by plate or model"
+            placeholder="Search plate or model"
+            placeholderTextColor="#94A3B8"
+            value={search}
+            onChangeText={setSearch}
+            autoCapitalize="characters"
+          />
+          {search ? (
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={16} color="#94A3B8" />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        {/* Top Compliance Stats Grid */}
+        <View style={s.statsGrid}>
+          {[
+            { label: 'Total trucks', value: stats.total, color: '#24479C' },
+            { label: 'Compliant', value: stats.compliant, color: '#166534', tone: s.statCardGreen },
+            { label: 'Expiring soon', value: stats.expiring, color: '#92400E', tone: s.statCardAmber },
+            { label: 'Action needed', value: stats.actionRequired, color: '#B42332', tone: s.statCardRed },
+          ].map(({ label, value, color, tone }) => (
+            <View key={label} style={[s.statCard, tone]} accessible accessibilityLabel={`${label}, ${loading ? 'loading' : value}`}>
+              <Text style={[s.statValue, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                {loading ? '—' : value}
+              </Text>
+              <Text style={s.statLabel} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{label}</Text>
+            </View>
+          ))}
+        </View>
+
+        {/* Filter Chips */}
+        <View style={s.filterChipsRow}>
+          {[
+            { key: 'ALL', label: 'All trucks' },
+            { key: 'ACTION_REQUIRED', label: 'Action needed' },
+            { key: 'EXPIRING', label: 'Expiring soon' },
+            { key: 'COMPLIANT', label: 'Compliant' },
+          ].map((chip) => (
+            <TouchableOpacity
+              key={chip.key}
+              accessibilityRole="button"
+              accessibilityLabel={chip.label}
+              accessibilityState={{ selected: filter === chip.key }}
+              style={[s.filterChip, filter === chip.key && s.filterChipActive]}
+              onPress={() => setFilter(chip.key)}
+            >
+              <Text
+                style={[s.filterChipText, filter === chip.key && s.filterChipTextActive]}
+                numberOfLines={2}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
+                {chip.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
         {/* R13 FIX NOW · N urgent cards */}
         {!loading && fixNowList.length > 0 && (
           <View style={{ gap: 8 }}>
@@ -616,74 +677,9 @@ export default function FleetDocumentsScreen({ navigation, route = {} }) {
           </View>
         )}
 
-        {/* Top Compliance Stats Grid */}
-        <View style={s.statsGrid}>
-          <View style={s.statCard}>
-            <Text style={s.statLabel}>TOTAL TRUCKS</Text>
-            <Text style={s.statValue}>{stats.total}</Text>
-            <Text style={s.statSub}>Fleet vehicles</Text>
-          </View>
-
-          <View style={[s.statCard, s.statCardGreen]}>
-            <Text style={[s.statLabel, { color: '#16A34A' }]}>COMPLIANT</Text>
-            <Text style={[s.statValue, { color: '#16A34A' }]}>{stats.compliant}</Text>
-            <Text style={s.statSub}>All docs valid</Text>
-          </View>
-
-          <View style={[s.statCard, s.statCardAmber]}>
-            <Text style={[s.statLabel, { color: '#D97706' }]}>EXPIRING SOON</Text>
-            <Text style={[s.statValue, { color: '#D97706' }]}>{stats.expiring}</Text>
-            <Text style={s.statSub}>&lt; 30 days left</Text>
-          </View>
-
-          <View style={[s.statCard, s.statCardRed]}>
-            <Text style={[s.statLabel, { color: '#DC2626' }]}>ACTION NEEDED</Text>
-            <Text style={[s.statValue, { color: '#DC2626' }]}>{stats.actionRequired}</Text>
-            <Text style={s.statSub}>Expired / Missing</Text>
-          </View>
-        </View>
-
-        {/* Search & Filter Bar */}
-        <View style={s.searchBarContainer}>
-          <Ionicons name="search-outline" size={18} color="#64748B" style={{ marginLeft: 8 }} />
-          <TextInput
-            style={s.searchInput}
-            placeholder="Search vehicle plate number or model…"
-            placeholderTextColor="#94A3B8"
-            value={search}
-            onChangeText={setSearch}
-            autoCapitalize="characters"
-          />
-          {search ? (
-            <TouchableOpacity onPress={() => setSearch('')} style={{ padding: 6 }}>
-              <Ionicons name="close-circle" size={16} color="#94A3B8" />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        {/* Filter Chips */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.filterChipsRow}>
-          {[
-            { key: 'ALL', label: `All Trucks (${stats.total})` },
-            { key: 'ACTION_REQUIRED', label: `Action Needed (${stats.actionRequired})` },
-            { key: 'EXPIRING', label: `Expiring Soon (${stats.expiring})` },
-            { key: 'COMPLIANT', label: `Compliant (${stats.compliant})` },
-          ].map((chip) => (
-            <TouchableOpacity
-              key={chip.key}
-              style={[s.filterChip, filter === chip.key && s.filterChipActive]}
-              onPress={() => setFilter(chip.key)}
-            >
-              <Text style={[s.filterChipText, filter === chip.key && s.filterChipTextActive]}>
-                {chip.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-
         {/* Vehicles List */}
         {loading || (managerLoading && !managerData) ? (
-          <CardListSkeleton count={4} showStats statCount={3} />
+          <CardListSkeleton count={4} />
         ) : filteredVehicles.length === 0 ? (
           !managerLoading && managerData && vehicles.length === 0 ? (
             <OnboardingEmptyCard
@@ -817,7 +813,7 @@ export default function FleetDocumentsScreen({ navigation, route = {} }) {
       </ScrollView>
 
       {/* VEHICLE DOCUMENTS DETAIL DRAWER / MODAL */}
-      <Modal visible={Boolean(activeVehicle)} transparent animationType="slide" statusBarTranslucent>
+      <Modal visible={Boolean(activeVehicle)} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent>
         <View style={s.modalOverlay}>
           <View style={[s.drawerCard, { paddingBottom: Math.max(insets.bottom, 24) }]}>
             {/* Header */}
@@ -1112,7 +1108,7 @@ export default function FleetDocumentsScreen({ navigation, route = {} }) {
       </Modal>
 
       {/* UPLOAD DOCUMENT MODAL */}
-      <Modal visible={uploadModal.open} transparent animationType="slide" statusBarTranslucent>
+      <Modal visible={uploadModal.open} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent>
         <View style={s.modalOverlay}>
           <View style={[s.actionModalCard, { maxHeight: '90%', paddingBottom: Math.max(insets.bottom, 24) }]}>
             <View style={s.modalHeaderRow}>
@@ -1204,23 +1200,27 @@ const s = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
-    gap: 14,
+    gap: 10,
   },
 
   // Stats Grid
   statsGrid: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     gap: 8,
   },
   statCard: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    padding: 10,
+    minWidth: 0,
+    aspectRatio: 1,
+    backgroundColor: '#F1F5FE',
+    borderRadius: 11,
+    padding: 5,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     alignItems: 'center',
-    gap: 2,
+    justifyContent: 'center',
+    gap: 4,
   },
   statCardGreen: {
     borderColor: '#BBF7D0',
@@ -1235,54 +1235,52 @@ const s = StyleSheet.create({
     backgroundColor: '#FEF2F2',
   },
   statLabel: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#64748B',
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#44536D',
     textAlign: 'center',
   },
   statValue: {
-    fontSize: 18,
+    fontSize: 21,
+    fontVariant: ['tabular-nums'],
     fontWeight: '800',
     color: '#0F172A',
   },
-  statSub: {
-    fontSize: 9,
-    color: '#64748B',
-    textAlign: 'center',
-  },
-
   // Search Bar
   searchBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 12,
+    gap: 8,
+    minHeight: 46,
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13,
     color: '#0F172A',
-    paddingHorizontal: 8,
     paddingVertical: 6,
   },
 
   // Filter Chips
   filterChipsRow: {
     flexDirection: 'row',
+    gap: 8,
   },
   filterChip: {
+    flex: 1,
+    minWidth: 0,
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    minHeight: 38,
-    borderRadius: 20,
+    paddingHorizontal: 4,
+    paddingVertical: 5,
+    minHeight: 44,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    marginRight: 8,
     justifyContent: 'center',
   },
   filterChipActive: {
@@ -1290,7 +1288,9 @@ const s = StyleSheet.create({
     borderColor: '#1A56DB',
   },
   filterChipText: {
-    fontSize: 12,
+    fontSize: 11,
+    lineHeight: 14,
+    textAlign: 'center',
     fontWeight: '600',
     color: '#475569',
   },
