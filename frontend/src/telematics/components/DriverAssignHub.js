@@ -349,6 +349,7 @@ function QuickAssignModal({
       transparent
       animationType="slide"
       statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={() => !busy && onClose?.()}
     >
       <KeyboardAvoidingView
@@ -708,6 +709,8 @@ export function DriverRosterScreen({ navigation }) {
   const [page, setPage] = useState(1);
   const [rosterResult, setRosterResult] = useState(null);
   const [rosterLoading, setRosterLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [noMoreServerPages, setNoMoreServerPages] = useState(false);
   const [fallbackVehicles, setFallbackVehicles] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -730,26 +733,32 @@ export function DriverRosterScreen({ navigation }) {
   const loadRoster = useCallback(
     (targetPage = 1) => {
       setError('');
-      setRosterLoading(true);
+      if (targetPage > 1) setLoadingMore(true);
+      else {
+        setRosterLoading(true);
+        setNoMoreServerPages(false);
+      }
       return service
         .fleetWorkflow('drivers', targetPage, permittedBranch(branchId))
         .then((value) => {
-          setRosterResult((old) =>
-            targetPage === 1 || !old
-              ? value
-              : {
-                  ...value,
-                  items: [
-                    ...(old.items || []),
-                    ...(value.items || []).filter(
-                      (n) => !(old.items || []).some((o) => strId(o) === strId(n)),
-                    ),
-                  ],
-                },
-          );
+          setRosterResult((old) => {
+            if (targetPage === 1 || !old) return value;
+            const prevItems = old.items || [];
+            const added = (value.items || []).filter(
+              (n) => !prevItems.some((o) => strId(o) === strId(n)),
+            );
+            if (added.length === 0) setNoMoreServerPages(true);
+            return {
+              ...value,
+              items: [...prevItems, ...added],
+            };
+          });
         })
         .catch((failure) => setError(failure?.message || 'Could not load drivers.'))
-        .finally(() => setRosterLoading(false));
+        .finally(() => {
+          setRosterLoading(false);
+          setLoadingMore(false);
+        });
     },
     [service, branchId],
   );
@@ -936,18 +945,9 @@ export function DriverRosterScreen({ navigation }) {
         onPressBranch={() => setBranchSheetOpen(true)}
       />
 
-      <ScrollView
-        contentContainerStyle={[
-          s.scrollBody,
-          { paddingBottom: TAB_BAR_CLEARANCE + insets.bottom + 14 },
-        ]}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[R.blue]} />
-        }
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Clean Heading + Quick Add Driver Link */}
+      {/* Sticky Controls: Heading + Search + 2 Tabs + Filters stay fixed on scroll */}
+      <View style={s.stickyHeader}>
+        {/* Clean Heading + Crisp Add Driver Button */}
         <View style={s.titleRow}>
           <AppText variant="h1" weight="extrabold" color={R.ink}>
             Drivers
@@ -960,13 +960,34 @@ export function DriverRosterScreen({ navigation }) {
               })
             }
             accessibilityRole="button"
-            style={({ pressed }) => [s.addDriverChip, pressed && { opacity: 0.85 }]}
+            style={({ pressed }) => [s.addDriverBtn, pressed && { opacity: 0.88 }]}
           >
-            <Ionicons name="person-add-outline" size={15} color={R.blue} />
-            <AppText variant="small" weight="bold" color={R.blue}>
+            <Ionicons name="person-add-outline" size={15} color="#FFFFFF" />
+            <AppText variant="small" weight="bold" color="#FFFFFF">
               Add Driver
             </AppText>
           </Pressable>
+        </View>
+
+        {/* Search right below Drivers heading */}
+        <View style={s.searchBox}>
+          <Ionicons name="search-outline" size={18} color={R.muted} />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder={
+              viewMode === 'drivers'
+                ? 'Search driver name, phone or truck...'
+                : 'Search truck number or driver...'
+            }
+            placeholderTextColor={R.subtle}
+            style={s.searchInput}
+          />
+          {search ? (
+            <Pressable onPress={() => setSearch('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={18} color={R.subtle} />
+            </Pressable>
+          ) : null}
         </View>
 
         {/* Clean 2-Tab Switch: Drivers vs Trucks */}
@@ -1008,27 +1029,6 @@ export function DriverRosterScreen({ navigation }) {
           </Pressable>
         </View>
 
-        {/* Search */}
-        <View style={s.searchBox}>
-          <Ionicons name="search-outline" size={18} color={R.muted} />
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder={
-              viewMode === 'drivers'
-                ? 'Search driver name, phone or truck...'
-                : 'Search truck number or driver...'
-            }
-            placeholderTextColor={R.subtle}
-            style={s.searchInput}
-          />
-          {search ? (
-            <Pressable onPress={() => setSearch('')} hitSlop={8}>
-              <Ionicons name="close-circle" size={18} color={R.subtle} />
-            </Pressable>
-          ) : null}
-        </View>
-
         {/* Lightweight Single-Row Filter Pills */}
         <View style={s.filterChipsRow}>
           {[
@@ -1067,6 +1067,20 @@ export function DriverRosterScreen({ navigation }) {
             );
           })}
         </View>
+      </View>
+
+      <ScrollView
+        style={s.scrollFlex}
+        contentContainerStyle={[
+          s.scrollBody,
+          { paddingBottom: TAB_BAR_CLEARANCE + insets.bottom + 14 },
+        ]}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[R.blue]} />
+        }
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
 
         {error ? (
           <View style={s.errorBox}>
@@ -1113,11 +1127,11 @@ export function DriverRosterScreen({ navigation }) {
                       onPress={() => navigation.navigate('Driver detail', { id: dId })}
                       style={s.compactRowMain}
                     >
-                      <View style={[s.avatarCompact, !v && { backgroundColor: '#FEF3C7' }]}>
+                      <View style={[s.avatarCompact, !v && { backgroundColor: R.neutralTint }]}>
                         <AppText
                           variant="body"
                           weight="extrabold"
-                          color={!v ? '#B45309' : R.blue}
+                          color={!v ? R.muted : R.blue}
                         >
                           {getInitials(dName)}
                         </AppText>
@@ -1128,15 +1142,15 @@ export function DriverRosterScreen({ navigation }) {
                         </AppText>
                         {v ? (
                           <View style={s.compactSubRow}>
-                            <View style={[s.tinyDot, { backgroundColor: truckMovementDot(v) }]} />
+                            <View style={[s.tinyDot, { backgroundColor: R.blue }]} />
                             <AppText variant="small" weight="bold" color={R.muted} numberOfLines={1}>
                               {formatTruckPlate(v)}
                             </AppText>
                           </View>
                         ) : (
                           <View style={s.compactSubRow}>
-                            <View style={[s.tinyDot, { backgroundColor: R.amber }]} />
-                            <AppText variant="small" weight="bold" color="#B45309" numberOfLines={1}>
+                            <View style={[s.tinyDot, { backgroundColor: R.subtle }]} />
+                            <AppText variant="small" weight="bold" color={R.muted} numberOfLines={1}>
                               No truck
                             </AppText>
                           </View>
@@ -1189,18 +1203,26 @@ export function DriverRosterScreen({ navigation }) {
               })
             )}
 
-            {rosterResult && rosterResult.items?.length < (rosterResult.total || 0) ? (
+            {rosterResult &&
+            !noMoreServerPages &&
+            mergedDrivers.length < (rosterResult.total || 0) &&
+            (rosterResult.items?.length || 0) < (rosterResult.total || 0) ? (
               <Pressable
+                disabled={loadingMore}
                 onPress={() => {
                   const next = page + 1;
                   setPage(next);
                   loadRoster(next);
                 }}
-                style={s.loadMoreBtn}
+                style={[s.loadMoreBtn, loadingMore && { opacity: 0.7 }]}
               >
-                <AppText variant="small" weight="bold" color={R.blue}>
-                  Load more drivers
-                </AppText>
+                {loadingMore ? (
+                  <ActivityIndicator size="small" color={R.blue} />
+                ) : (
+                  <AppText variant="small" weight="bold" color={R.blue}>
+                    Load more drivers ({Math.max(0, (rosterResult.total || 0) - mergedDrivers.length)} left)
+                  </AppText>
+                )}
               </Pressable>
             ) : null}
           </View>
@@ -1248,15 +1270,15 @@ export function DriverRosterScreen({ navigation }) {
                         </AppText>
                         {drv ? (
                           <View style={s.compactSubRow}>
-                            <Ionicons name="person" size={14} color="#047857" />
+                            <Ionicons name="person" size={14} color={R.blue} />
                             <AppText variant="small" weight="semibold" color={R.muted} numberOfLines={1}>
                               {dName}
                             </AppText>
                           </View>
                         ) : (
                           <View style={s.compactSubRow}>
-                            <View style={[s.tinyDot, { backgroundColor: R.amber }]} />
-                            <AppText variant="small" weight="bold" color="#B45309" numberOfLines={1}>
+                            <View style={[s.tinyDot, { backgroundColor: R.subtle }]} />
+                            <AppText variant="small" weight="bold" color={R.muted} numberOfLines={1}>
                               Needs driver
                             </AppText>
                           </View>
@@ -1924,24 +1946,31 @@ export function TruckHandoverScreen({ navigation, route }) {
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: R.canvas },
-  scrollBody: { paddingHorizontal: 14, paddingTop: 8, gap: 8 },
+  stickyHeader: {
+    backgroundColor: R.canvas,
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 10,
+    gap: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: R.border,
+  },
+  scrollFlex: { flex: 1 },
+  scrollBody: { paddingHorizontal: 14, paddingTop: 10, gap: 8 },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
   },
-  addDriverChip: {
+  addDriverBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    minHeight: 32,
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: 99,
-    backgroundColor: R.blueTint,
-    borderWidth: 1,
-    borderColor: R.blueSoft,
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 13,
+    borderRadius: 10,
+    backgroundColor: R.blue,
   },
   modeTrack: {
     flexDirection: 'row',
@@ -1980,9 +2009,9 @@ const s = StyleSheet.create({
   },
   filterChip: {
     flex: 1,
-    minHeight: 30,
+    minHeight: 32,
     paddingHorizontal: 8,
-    borderRadius: 99,
+    borderRadius: 10,
     backgroundColor: R.card,
     borderWidth: 1,
     borderColor: R.border,
