@@ -1,29 +1,26 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Pressable,
   ActivityIndicator,
   Modal,
   TextInput,
   Alert,
   Platform,
   RefreshControl,
-  Dimensions,
-  Linking,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, BackHeader } from '../../components/ui';
 import { CardListSkeleton } from '../components/SkeletonLoader';
+import SearchableTruckPicker from '../components/SearchableTruckPicker';
 import { OnboardingEmptyCard, QuickEmptyActions } from '../components/OnboardingEmptyCard';
 import { useManagerData } from '../context/ManagerDataContext';
-import { useAuth } from '../../context/AuthContext';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import { istDay, shiftDay, validBusinessDay } from '../services/ownerReport';
 
 function formatDateTime(val) {
   if (!val) return '—';
@@ -36,6 +33,7 @@ function formatDateTime(val) {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
+      timeZone: 'Asia/Kolkata',
     });
   } catch {
     return String(val);
@@ -43,6 +41,7 @@ function formatDateTime(val) {
 }
 
 function formatKm(km) {
+  if (km == null || km === '') return '—';
   const num = Number(km);
   if (!Number.isFinite(num)) return '—';
   return `${Math.round(num).toLocaleString('en-IN')} km`;
@@ -102,9 +101,19 @@ const STATUS_CONFIG = {
   },
 };
 
+const TRIP_PERIODS = [
+  { key: 'ALL_TIME', label: 'All time' },
+  { key: 'TODAY', label: 'Today' },
+  { key: '7_DAYS', label: 'Last 7 days' },
+  { key: '30_DAYS', label: 'Last 30 days' },
+];
+
 export default function FleetTripsScreen({ navigation, route = {} }) {
   const insets = useSafeAreaInsets();
-  const { token } = useAuth();
+  const { width, fontScale } = useWindowDimensions();
+  const headerWidth = (width - insets.left - insets.right) / Math.max(1, fontScale);
+  const fullActionLabels = headerWidth >= 350;
+  const inlineActionLabels = headerWidth >= 440;
   const { service, branchId, data: managerData, loading: managerLoading } = useManagerData();
 
   // Search & Filter state
@@ -114,6 +123,8 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
   const [search, setSearch] = useState(targetPlate);
   const [selectedTab, setSelectedTab] = useState('ALL'); // ALL, COMPLETE, OPEN, NEEDS_REVIEW
   const [timePreset, setTimePreset] = useState(route?.params?.timePreset || 'ALL_TIME'); // ALL_TIME, TODAY, 7_DAYS, 30_DAYS
+  const routeDate = route?.params?.date;
+  const [selectedDate, setSelectedDate] = useState(validBusinessDay(routeDate ?? '') ? routeDate : null);
 
   useEffect(() => {
     if (route?.params?.timePreset) {
@@ -123,13 +134,17 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
       setSearch(route.params.plate);
     }
   }, [route?.params?.timePreset, route?.params?.plate]);
+  useEffect(() => {
+    setSelectedDate(validBusinessDay(routeDate ?? '') ? routeDate : null);
+  }, [routeDate]);
 
   // Data states
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [trips, setTrips] = useState([]);
   const [tabCounts, setTabCounts] = useState(null);
-  const [page, setPage] = useState(1);
+  const [tripError, setTripError] = useState('');
+  const tripRequests = useRef(0);
 
   // Modals
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
@@ -163,34 +178,19 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
   });
 
   // Calculate time bounds based on timePreset
-  const timeBounds = useMemo(() => {
-    const now = new Date();
-    if (timePreset === 'TODAY' || route?.params?.date) {
-      const targetDate = route?.params?.date ? new Date(route.params.date) : now;
-      const start = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
-      const isHistorical = route?.params?.date && route.params.date !== now.toISOString().slice(0, 10);
-      const end = isHistorical
-        ? new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate(), 23, 59, 59)
-        : now;
-      return { from: start.toISOString(), to: end.toISOString() };
-    }
-    if (timePreset === '7_DAYS') {
-      const start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      return { from: start.toISOString(), to: now.toISOString() };
-    }
-    if (timePreset === '30_DAYS') {
-      const start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-      return { from: start.toISOString(), to: now.toISOString() };
-    }
-    return { from: undefined, to: undefined };
-  }, [timePreset, route?.params?.date]);
-
-  // Load Trips
   const loadTrips = useCallback(async (isRefresh = false) => {
     if (!service) return;
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
-
+    const request = ++tripRequests.current;
+    setRefreshing(isRefresh);
+    if (!isRefresh) setLoading(true);
+    setTripError('');
+    const now = new Date();
+    const today = istDay(now);
+    const daysBack = timePreset === '7_DAYS' ? 6 : timePreset === '30_DAYS' ? 29 : 0;
+    const firstDay = selectedDate || shiftDay(today, -daysBack);
+    const end = selectedDate && selectedDate !== today
+      ? new Date(Date.parse(`${shiftDay(selectedDate, 1)}T00:00:00+05:30`) - 1)
+      : now;
     const bId = branchId === 'all' ? undefined : branchId;
 
     try {
@@ -204,43 +204,30 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
         params.status = selectedTab;
       }
 
-      if (timeBounds.from) params.from = timeBounds.from;
-      if (timeBounds.to) params.to = timeBounds.to;
+      if (selectedDate || timePreset !== 'ALL_TIME') {
+        params.from = new Date(`${firstDay}T00:00:00+05:30`).toISOString();
+        params.to = end.toISOString();
+      }
       if (targetVehicleId) params.vehicleId = targetVehicleId;
 
-      let res;
-      if (typeof service.autoTrips === 'function') {
-        res = await service.autoTrips(params, bId);
-      } else {
-        res = await service.listTrips(1, bId, targetVehicleId);
-      }
-
-      const items = res?.items || (Array.isArray(res) ? res : []);
-      // If server returned 0 trips for this specific date/filter, fall back to managerData.trips so data is always present
-      const resolvedItems = items.length > 0
-        ? items
-        : (Array.isArray(managerData?.trips) && managerData.trips.length > 0 ? managerData.trips : []);
-      setTrips(resolvedItems);
-      if (res?.tabCounts) {
+      const res = await service.autoTrips(params, bId);
+      if (request === tripRequests.current) {
+        setTrips(res.items);
         setTabCounts(res.tabCounts);
       }
-    } catch {
-      // Fallback
-      try {
-        const fallback = await service.listTrips(1, bId, targetVehicleId);
-        const fbItems = fallback?.items || (Array.isArray(fallback) ? fallback : []);
-        setTrips(fbItems.length > 0 ? fbItems : (Array.isArray(managerData?.trips) ? managerData.trips : []));
-      } catch {
-        setTrips(Array.isArray(managerData?.trips) ? managerData.trips : []);
-      }
+    } catch (error) {
+      if (request === tripRequests.current) setTripError(error.message || 'Could not load trips.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === tripRequests.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [service, branchId, selectedTab, timeBounds, targetVehicleId, managerData?.trips]);
+  }, [service, branchId, selectedTab, selectedDate, timePreset, targetVehicleId]);
 
   useEffect(() => {
     loadTrips();
+    return () => { tripRequests.current += 1; };
   }, [loadTrips]);
 
   // Available vehicles and drivers for pickers
@@ -290,9 +277,12 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
         (status === 'OPEN' ? 'In transit to destination' : 'Destination Unspecified');
 
       const departedAt = trip.startedAt || trip.pickup?.departedAt || trip.pickup?.arrivedAt || trip.createdAt;
-      const arrivedAt = trip.drop?.arrivedAt || trip.arrivedAt || null;
+      const arrivedAt = [trip.drop, ...(trip.extraDrops || [])]
+        .map((drop) => drop?.arrivedAt)
+        .filter((at) => Number.isFinite(Date.parse(at)))
+        .sort((a, b) => Date.parse(b) - Date.parse(a))[0] || trip.arrivedAt || null;
 
-      const km = trip.distanceKm ?? trip.km?.laden ?? trip.km?.total ?? null;
+      const km = trip.km?.ladenOdo ?? trip.km?.laden ?? trip.distanceKm ?? null;
       const durationMin =
         trip.durationMinutes ||
         (departedAt && arrivedAt
@@ -524,33 +514,32 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
 
   return (
     <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
-      {/* 1. R11 Header w/ + Add pill */}
       <BackHeader
         title="Trips"
         onBack={() => navigation.goBack()}
+        style={[s.tripHeader, { paddingLeft: insets.left + 12, paddingRight: insets.right + 12 }]}
         right={
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <TouchableOpacity
-              onPress={() => setScheduleModalOpen(true)}
-              style={{
-                minHeight: 40,
-                paddingHorizontal: 12,
-                borderRadius: 12,
-                backgroundColor: '#EAEEFF',
-                justifyContent: 'center',
-              }}
-            >
-              <Text style={{ fontSize: 14, fontWeight: '700', color: '#213EA7' }}>
-                + Add
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={s.headerRefreshBtn}
-              onPress={() => loadTrips(true)}
-              hitSlop={8}
-            >
-              <Ionicons name="refresh-outline" size={20} color="#213EA7" />
-            </TouchableOpacity>
+          <View style={s.headerActions}>
+            {[
+              { label: 'Schedule Trip', shortLabel: 'Schedule', icon: 'calendar-outline', primary: true, onPress: () => setScheduleModalOpen(true) },
+              { label: 'Add Missed Trip', shortLabel: 'Add missed', icon: 'add-circle-outline', primary: false, onPress: () => setMissedTripModalOpen(true) },
+            ].map((action) => (
+              <TouchableOpacity
+                key={action.label}
+                accessibilityRole="button"
+                accessibilityLabel={action.label}
+                onPress={action.onPress}
+                activeOpacity={0.8}
+                style={[s.headerAction, !inlineActionLabels && s.headerActionCompact, action.primary && s.headerActionPrimary]}
+              >
+                <Ionicons name={action.icon} size={15} color={action.primary ? '#FFFFFF' : '#24479C'} />
+                {headerWidth >= 300 && (
+                  <Text style={[s.headerActionText, action.primary && s.headerActionTextPrimary]} numberOfLines={1}>
+                    {fullActionLabels ? action.label : action.shortLabel}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            ))}
           </View>
         }
       />
@@ -559,51 +548,51 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
         contentContainerStyle={s.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadTrips(true)} />}
       >
-        {/* Informative Context Banner for Aaj Ka Hisab navigation */}
-        {(route?.params?.highlightMetric === 'distance' || route?.params?.title || timePreset === 'TODAY') && (
-          <View style={s.contextBanner}>
-            <View style={s.contextBannerHeader}>
-              <View style={s.contextBannerIconWrap}>
-                <Ionicons
-                  name={route?.params?.highlightMetric === 'distance' ? 'speedometer' : 'navigate'}
-                  size={20}
-                  color="#1D4ED8"
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.contextBannerTitle}>
-                  {route?.params?.title || (route?.params?.highlightMetric === 'distance' ? 'Loaded Kilometers Analysis' : 'Today\'s Dispatched Trips')}
-                </Text>
-                <Text style={s.contextBannerSubtitle}>
-                  {route?.params?.highlightMetric === 'distance'
-                    ? 'GPS-calculated trip distance and odometer mileage for active and completed runs'
-                    : 'Real-time telemetry showing trips that departed pickup plant or are in transit'}
-                </Text>
-              </View>
-            </View>
+        <View style={s.searchWrap}>
+          <Ionicons name="search-outline" size={18} color="#94A3B8" style={s.searchIcon} />
+          <TextInput
+            style={s.searchInput}
+            placeholder="Search truck plate, origin, drop, driver…"
+            accessibilityLabel="Search trips by truck, origin, drop, or driver"
+            placeholderTextColor="#94A3B8"
+            value={search}
+            onChangeText={setSearch}
+            clearButtonMode="while-editing"
+          />
+          {search.length > 0 && (
+            <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={18} color="#94A3B8" />
+            </TouchableOpacity>
+          )}
+        </View>
 
-            <View style={s.contextBannerKpiRow}>
-              <View style={s.contextBannerKpiCol}>
-                <Text style={s.contextBannerKpiLabel}>TOTAL DISTANCE</Text>
-                <Text style={s.contextBannerKpiVal}>
-                  {distanceStats.totalKm.toLocaleString('en-IN')} <Text style={s.contextBannerKpiUnit}>km</Text>
-                </Text>
-              </View>
-              <View style={s.contextBannerDivider} />
-              <View style={s.contextBannerKpiCol}>
-                <Text style={s.contextBannerKpiLabel}>TRIPS LOGGED</Text>
-                <Text style={s.contextBannerKpiVal}>{normalizedTrips.length}</Text>
-              </View>
-              <View style={s.contextBannerDivider} />
-              <View style={s.contextBannerKpiCol}>
-                <Text style={s.contextBannerKpiLabel}>AVG RUN</Text>
-                <Text style={s.contextBannerKpiVal}>
-                  {distanceStats.avgKm ? `${distanceStats.avgKm.toLocaleString('en-IN')} km` : '—'}
-                </Text>
-              </View>
-            </View>
+        <View style={s.periodPanel}>
+          <View style={s.periodHeading}>
+            <Ionicons name="calendar-outline" size={15} color="#475569" />
+            <Text style={s.timePresetLabel}>Trip period</Text>
+            {selectedDate && <Text style={s.selectedDateText}>{selectedDate.split('-').reverse().join('/')}</Text>}
           </View>
-        )}
+          <View style={s.timePresetRow}>
+            {TRIP_PERIODS.map((item) => {
+              const active = !selectedDate && timePreset === item.key;
+              return (
+                <TouchableOpacity
+                  key={item.key}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={[s.timeChip, active && s.timeChipActive]}
+                  onPress={() => {
+                    setSelectedDate(null);
+                    setTimePreset(item.key);
+                  }}
+                >
+                  <Text style={[s.timeChipText, active && s.timeChipTextActive]}>{item.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
         {/* 2. Top 5 KPI Strip / Status Tabs */}
         <ScrollView
           horizontal
@@ -623,8 +612,8 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
 
           {/* Tile 2: Delivered */}
           <TouchableOpacity
-            style={[s.kpiTab, selectedTab === 'COMPLETE' && s.kpiTabSelected]}
-            onPress={() => setSelectedTab('COMPLETE')}
+            style={[s.kpiTab, selectedTab === 'DELIVERED' && s.kpiTabSelected]}
+            onPress={() => setSelectedTab('DELIVERED')}
             activeOpacity={0.8}
           >
             <View style={s.labelWithDot}>
@@ -673,69 +662,64 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
           </View>
         </ScrollView>
 
-        {/* 3. Action Buttons Row: Schedule Trip & Add Missed Trip */}
-        <View style={s.actionBtnRow}>
-          <TouchableOpacity
-            style={s.scheduleBtn}
-            onPress={() => setScheduleModalOpen(true)}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="calendar-outline" size={16} color="#FFFFFF" />
-            <Text style={s.scheduleBtnText}>Schedule Trip</Text>
-          </TouchableOpacity>
+        {/* Informative Context Banner for Aaj Ka Hisab navigation */}
+        {(route?.params?.highlightMetric === 'distance' || route?.params?.title || timePreset === 'TODAY') && (
+          <View style={s.contextBanner}>
+            <View style={s.contextBannerHeader}>
+              <View style={s.contextBannerIconWrap}>
+                <Ionicons
+                  name={route?.params?.highlightMetric === 'distance' ? 'speedometer' : 'navigate'}
+                  size={20}
+                  color="#1D4ED8"
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.contextBannerTitle}>
+                  {route?.params?.title || (route?.params?.highlightMetric === 'distance' ? 'Loaded Kilometers Analysis' : 'Today\'s Dispatched Trips')}
+                </Text>
+                <Text style={s.contextBannerSubtitle}>
+                  {route?.params?.highlightMetric === 'distance'
+                    ? 'GPS-calculated trip distance and odometer mileage for active and completed runs'
+                    : 'Real-time telemetry showing trips that departed pickup plant or are in transit'}
+                </Text>
+              </View>
+            </View>
 
-          <TouchableOpacity
-            style={s.missedTripBtn}
-            onPress={() => setMissedTripModalOpen(true)}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="add-circle-outline" size={16} color="#1A56DB" />
-            <Text style={s.missedTripBtnText}>Add Missed Trip</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* 4. Search & Time Filters */}
-        <View style={s.searchWrap}>
-          <Ionicons name="search-outline" size={18} color="#94A3B8" style={s.searchIcon} />
-          <TextInput
-            style={s.searchInput}
-            placeholder="Search truck plate, origin, drop, driver…"
-            placeholderTextColor="#94A3B8"
-            value={search}
-            onChangeText={setSearch}
-            clearButtonMode="while-editing"
-          />
-          {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-              <Ionicons name="close-circle" size={18} color="#94A3B8" />
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Time Presets Bar */}
-        <View style={s.timePresetRow}>
-          <Text style={s.timePresetLabel}>Period:</Text>
-          {[
-            { key: 'ALL_TIME', label: 'All Time' },
-            { key: 'TODAY', label: 'Today' },
-            { key: '7_DAYS', label: 'Last 7 Days' },
-            { key: '30_DAYS', label: 'Last 30 Days' },
-          ].map((item) => (
-            <TouchableOpacity
-              key={item.key}
-              style={[s.timeChip, timePreset === item.key && s.timeChipActive]}
-              onPress={() => setTimePreset(item.key)}
-            >
-              <Text style={[s.timeChipText, timePreset === item.key && s.timeChipTextActive]}>
-                {item.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+            <View style={s.contextBannerKpiRow}>
+              <View style={s.contextBannerKpiCol}>
+                <Text style={s.contextBannerKpiLabel}>TOTAL DISTANCE</Text>
+                <Text style={s.contextBannerKpiVal}>
+                  {distanceStats.totalKm.toLocaleString('en-IN')} <Text style={s.contextBannerKpiUnit}>km</Text>
+                </Text>
+              </View>
+              <View style={s.contextBannerDivider} />
+              <View style={s.contextBannerKpiCol}>
+                <Text style={s.contextBannerKpiLabel}>TRIPS LOGGED</Text>
+                <Text style={s.contextBannerKpiVal}>{normalizedTrips.length}</Text>
+              </View>
+              <View style={s.contextBannerDivider} />
+              <View style={s.contextBannerKpiCol}>
+                <Text style={s.contextBannerKpiLabel}>AVG RUN</Text>
+                <Text style={s.contextBannerKpiVal}>
+                  {distanceStats.avgKm ? `${distanceStats.avgKm.toLocaleString('en-IN')} km` : '—'}
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
 
         {/* 5. Trip Cards List */}
         {(loading || (managerLoading && !managerData)) && !refreshing ? (
           <CardListSkeleton count={4} showStats statCount={2} />
+        ) : tripError ? (
+          <Card style={s.emptyCard}>
+            <Ionicons name="alert-circle-outline" size={26} color="#B91C1C" />
+            <Text accessibilityRole="alert" style={s.emptyTitle}>Could not load trips</Text>
+            <Text style={s.emptySubtitle}>{tripError}</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={() => loadTrips()} style={s.resetFilterBtn}>
+              <Text style={s.resetFilterText}>Retry</Text>
+            </TouchableOpacity>
+          </Card>
         ) : filteredTrips.length === 0 ? (
           !managerLoading && managerData && !(managerData?.vehicles || []).length ? (
             <OnboardingEmptyCard
@@ -753,12 +737,13 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
                   ? `No trips matching query "${search}".`
                   : 'No GPS-detected trips recorded in this period.'}
               </Text>
-              {(search || selectedTab !== 'ALL' || timePreset !== 'ALL_TIME') && (
+              {(search || selectedDate || selectedTab !== 'ALL' || timePreset !== 'ALL_TIME') && (
                 <TouchableOpacity
                   style={s.resetFilterBtn}
                   onPress={() => {
                     setSearch('');
                     setSelectedTab('ALL');
+                    setSelectedDate(null);
                     setTimePreset('ALL_TIME');
                   }}
                 >
@@ -889,11 +874,16 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
                 <TouchableOpacity
                   style={s.cardFooter}
                   onPress={() => navigation.navigate('Manager trip', { id: trip.id })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open GPS route and stop dwell times for ${trip.plate}`}
                   activeOpacity={0.8}
                 >
                   <View style={s.cardFooterLeft}>
-                    <Ionicons name="map-outline" size={15} color="#1A56DB" />
-                    <Text style={s.cardFooterText}>Replay GPS Route & Stop Dwell Times</Text>
+                    <Ionicons name="play-circle-outline" size={22} color="#213EA7" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.cardFooterText}>GPS route & replay</Text>
+                      <Text style={s.cardFooterSub}>View stops and dwell times</Text>
+                    </View>
                   </View>
                   <Ionicons name="chevron-forward" size={16} color="#1A56DB" />
                 </TouchableOpacity>
@@ -909,6 +899,8 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
           visible={scheduleModalOpen}
           animationType="slide"
           transparent
+          statusBarTranslucent
+          navigationBarTranslucent
           onRequestClose={() => setScheduleModalOpen(false)}
         >
           <View style={s.modalOverlay}>
@@ -927,7 +919,7 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
                 </TouchableOpacity>
               </View>
 
-              <ScrollView contentContainerStyle={s.modalFormScroll}>
+              <ScrollView contentContainerStyle={s.modalFormScroll} keyboardShouldPersistTaps="handled">
                 {scheduleForm.error ? (
                   <View style={s.modalErrorBox}>
                     <Ionicons name="alert-circle" size={16} color="#DC2626" />
@@ -935,34 +927,14 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
                   </View>
                 ) : null}
 
-                {/* Vehicle Picker */}
-                <Text style={s.inputLabel}>Select Vehicle *</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.pickerRow}>
-                  {vehiclesList.slice(0, 15).map((v) => (
-                    <TouchableOpacity
-                      key={v.id || v._id}
-                      style={[
-                        s.pickerItem,
-                        scheduleForm.vehicleId === String(v.id || v._id) && s.pickerItemSelected,
-                      ]}
-                      onPress={() =>
-                        setScheduleForm((prev) => ({
-                          ...prev,
-                          vehicleId: String(v.id || v._id),
-                        }))
-                      }
-                    >
-                      <Text
-                        style={[
-                          s.pickerItemText,
-                          scheduleForm.vehicleId === String(v.id || v._id) && s.pickerItemTextSelected,
-                        ]}
-                      >
-                        {v.plate}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
+                <SearchableTruckPicker
+                  vehicles={vehiclesList}
+                  selectedId={scheduleForm.vehicleId}
+                  onSelect={(vehicleId) => setScheduleForm((prev) => ({ ...prev, vehicleId, error: '' }))}
+                  label="Select Vehicle *"
+                  emptyLabel={managerLoading ? 'Loading trucks...' : 'No matching trucks found'}
+                  disabled={scheduleForm.submitting}
+                />
 
                 {/* Driver Picker (Optional) */}
                 <Text style={s.inputLabel}>Assign Driver (Optional)</Text>
@@ -1057,6 +1029,8 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
           visible={missedTripModalOpen}
           animationType="slide"
           transparent
+          statusBarTranslucent
+          navigationBarTranslucent
           onRequestClose={() => setMissedTripModalOpen(false)}
         >
           <View style={s.modalOverlay}>
@@ -1075,7 +1049,7 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
                 </TouchableOpacity>
               </View>
 
-              <ScrollView contentContainerStyle={s.modalFormScroll}>
+              <ScrollView contentContainerStyle={s.modalFormScroll} keyboardShouldPersistTaps="handled">
                 {missedForm.error ? (
                   <View style={s.modalErrorBox}>
                     <Ionicons name="alert-circle" size={16} color="#DC2626" />
@@ -1083,34 +1057,14 @@ export default function FleetTripsScreen({ navigation, route = {} }) {
                   </View>
                 ) : null}
 
-                {/* Vehicle Picker */}
-                <Text style={s.inputLabel}>Select Vehicle *</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.pickerRow}>
-                  {vehiclesList.slice(0, 15).map((v) => (
-                    <TouchableOpacity
-                      key={v.id || v._id}
-                      style={[
-                        s.pickerItem,
-                        missedForm.vehicleId === String(v.id || v._id) && s.pickerItemSelected,
-                      ]}
-                      onPress={() =>
-                        setMissedForm((prev) => ({
-                          ...prev,
-                          vehicleId: String(v.id || v._id),
-                        }))
-                      }
-                    >
-                      <Text
-                        style={[
-                          s.pickerItemText,
-                          missedForm.vehicleId === String(v.id || v._id) && s.pickerItemTextSelected,
-                        ]}
-                      >
-                        {v.plate}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
+                <SearchableTruckPicker
+                  vehicles={vehiclesList}
+                  selectedId={missedForm.vehicleId}
+                  onSelect={(vehicleId) => setMissedForm((prev) => ({ ...prev, vehicleId, error: '' }))}
+                  label="Select Vehicle *"
+                  emptyLabel={managerLoading ? 'Loading trucks...' : 'No matching trucks found'}
+                  disabled={missedForm.submitting}
+                />
 
                 {/* 30-Day GPS Recovery Strip */}
                 {missedForm.vehicleId ? (
@@ -1203,15 +1157,13 @@ const s = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8FAFC',
   },
-  headerRefreshBtn: {
-    padding: 6,
-    borderRadius: 8,
-    backgroundColor: '#EFF6FF',
-  },
   scrollContent: {
     padding: 16,
     paddingBottom: 40,
     gap: 14,
+    width: '100%',
+    maxWidth: 860,
+    alignSelf: 'center',
   },
 
   // KPI Strip
@@ -1275,55 +1227,44 @@ const s = StyleSheet.create({
     fontWeight: '500',
   },
 
-  // Action Buttons
-  actionBtnRow: {
-    flexDirection: 'row',
-    gap: 10,
+  tripHeader: {
+    gap: 8,
   },
-  scheduleBtn: {
-    flex: 1,
-    minHeight: 46,
-    backgroundColor: '#1A56DB',
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  headerAction: {
+    minHeight: 44,
+    minWidth: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     borderRadius: 10,
-    shadowColor: '#1A56DB',
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
-  },
-  scheduleBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
-    flexShrink: 1,
-    textAlign: 'center',
-  },
-  missedTripBtn: {
-    flex: 1,
-    minHeight: 46,
-    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#BFDBFE',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 10,
+    borderColor: '#C9D8F4',
+    backgroundColor: '#F2F6FF',
   },
-  missedTripBtnText: {
-    color: '#1A56DB',
+  headerActionCompact: {
+    flexDirection: 'column',
+    gap: 2,
+    paddingHorizontal: 7,
+  },
+  headerActionPrimary: {
+    backgroundColor: '#1E4FBF',
+    borderColor: '#1E4FBF',
+  },
+  headerActionText: {
+    color: '#24479C',
+    fontSize: 11,
     fontWeight: '700',
-    fontSize: 13,
-    flexShrink: 1,
-    textAlign: 'center',
+  },
+  headerActionTextPrimary: {
+    color: '#FFFFFF',
   },
 
   // Search
@@ -1333,9 +1274,9 @@ const s = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    borderRadius: 10,
+    borderRadius: 14,
     paddingHorizontal: 12,
-    height: 44,
+    minHeight: 50,
     gap: 8,
   },
   searchIcon: {
@@ -1349,30 +1290,38 @@ const s = StyleSheet.create({
   },
 
   // Time presets
+  periodPanel: {
+    gap: 8, padding: 10, borderRadius: 14, backgroundColor: '#FFFFFF',
+    borderWidth: 1, borderColor: '#E2E8F0',
+  },
+  periodHeading: {
+    flexDirection: 'row', alignItems: 'center', gap: 7,
+  },
   timePresetRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    gap: 4,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 10,
+    padding: 3,
   },
   timePresetLabel: {
     fontSize: 12,
     fontWeight: '600',
     color: '#64748B',
-    marginRight: 2,
   },
+  selectedDateText: { marginLeft: 'auto', fontSize: 12, fontWeight: '700', color: '#213EA7' },
   timeChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-    backgroundColor: '#F1F5F9',
+    flex: 1, minHeight: 42, paddingHorizontal: 3, paddingVertical: 5, borderRadius: 8,
+    alignItems: 'center', justifyContent: 'center',
   },
   timeChipActive: {
-    backgroundColor: '#0F172A',
+    backgroundColor: '#213EA7',
   },
   timeChipText: {
     fontSize: 11,
     fontWeight: '600',
     color: '#475569',
+    textAlign: 'center',
   },
   timeChipTextActive: {
     color: '#FFFFFF',
@@ -1545,20 +1494,25 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-    paddingTop: 8,
+    borderWidth: 1,
+    borderColor: '#DDE4FF',
+    borderRadius: 12,
+    backgroundColor: '#EAEEFF',
+    padding: 10,
+    minHeight: 58,
   },
   cardFooterLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 9,
+    flex: 1,
   },
   cardFooterText: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     color: '#1A56DB',
   },
+  cardFooterSub: { fontSize: 11, color: '#475569', marginTop: 2 },
 
   // Empty & Loading
   loadingContainer: {

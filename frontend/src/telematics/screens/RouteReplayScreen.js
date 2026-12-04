@@ -14,6 +14,7 @@ import { AppText, Button, colors, elevation, radius } from "../../components/ui"
 import { useManagerData } from "../context/ManagerDataContext";
 import TrackReplayMap from "../components/TrackReplayMap";
 import DateField from "../workflows/DateField";
+import { tripReplayData, tripTime } from "../services/tripDetails";
 import {
   DEFAULT_SPEED,
   MS_PER_TRACK_MINUTE,
@@ -211,6 +212,9 @@ function Stat({ icon, color, label, value }) {
 export default function RouteReplayScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const { data, service, branchId } = useManagerData();
+  const tripId = route.params?.tripId;
+  const tripScope = route.params?.scope === "JOURNEY" ? "JOURNEY" : "DELIVERY";
+  const replayFrom = route.params?.startAt;
   const vehicle = useVehicle(route.params, data?.vehicles);
   const plate = vehicle?.plate || route.params?.plate || "";
   // telemetryRegistration is the exact string the position history is stored under.
@@ -219,6 +223,7 @@ export default function RouteReplayScreen({ navigation, route }) {
   )
     .replace(/^position:/i, "")
     .trim();
+  const vehicleTrackRegistration = tripId ? "" : reg;
 
   const [mode, setMode] = useState(route.params?.mode === "history" ? "trail" : route.params?.autoPlay === false ? "trail" : "replay");
   const [preset, setPreset] = useState("last24");
@@ -252,17 +257,25 @@ export default function RouteReplayScreen({ navigation, route }) {
 
   // Load the drive for the chosen range.
   useEffect(() => {
-    if (!reg) {
+    if (!vehicleTrackRegistration && !tripId) {
       setLoad({ status: "error", track: null, error: "Vehicle registration number could not be determined.", label: "" });
       return undefined;
     }
     let active = true;
-    const range = resolveRange(preset, custom);
+    const branch = branchId === "all" ? undefined : branchId;
+    const range = tripId
+      ? { label: tripScope === "JOURNEY" ? "Trip and return" : "Trip replay" }
+      : resolveRange(preset, custom);
     setIsPlaying(false);
     setStopsOpen(false);
     setLoad((prev) => ({ status: "loading", track: prev.track, error: null, label: range.label }));
-    service
-      .getVehicleTrack(reg, { branchId: branchId === "all" ? undefined : branchId, from: range.from, to: range.to })
+    const request = tripId
+      ? Promise.all([
+          service.getTripTrack(tripId, branch, { scope: tripScope }),
+          service.getTrip(tripId, branch).catch(() => null),
+        ]).then(([raw, trip]) => tripReplayData(raw, trip, tripScope))
+      : service.getVehicleTrack(vehicleTrackRegistration, { branchId: branch, from: range.from, to: range.to });
+    request
       .then((raw) => {
         if (!active) return;
         if (raw?.held) {
@@ -277,7 +290,12 @@ export default function RouteReplayScreen({ navigation, route }) {
         }
         const next = buildTrack(raw);
         setLoad({ status: "ready", track: next, error: null, label: range.label, isFallback: raw?.source === "livetracking" || Boolean(raw?.isFallback), truncated: raw?.truncated });
-        setPlayheadMs(next.startMs || 0);
+        const requestedStart = tripTime(replayFrom);
+        const start = tripId && next.points.length > 1 && Number.isFinite(requestedStart)
+          ? Math.min(next.endMs, Math.max(next.startMs, requestedStart))
+          : next.startMs || 0;
+        playheadRef.current = start;
+        setPlayheadMs(start);
         if (autoPlayPending.current && next.points.length > 1) {
           autoPlayPending.current = false;
           setIsPlaying(true);
@@ -290,7 +308,7 @@ export default function RouteReplayScreen({ navigation, route }) {
     return () => {
       active = false;
     };
-  }, [reg, preset, custom, reload, branchId, service]);
+  }, [vehicleTrackRegistration, preset, custom, reload, branchId, replayFrom, service, tripId, tripScope]);
 
   // Playback clock: 1x plays one real minute per second (web rule).
   useEffect(() => {
@@ -410,7 +428,7 @@ export default function RouteReplayScreen({ navigation, route }) {
               {plate || reg || vehicle?.model || "Track & replay"}
             </AppText>
           </View>
-          <Pressable
+          {!tripId && <Pressable
             accessibilityRole="button"
             accessibilityLabel="Change date range"
             style={styles.rangeButton}
@@ -421,10 +439,10 @@ export default function RouteReplayScreen({ navigation, route }) {
               {presetShort}
             </AppText>
             <Ionicons name="chevron-down" size={12} color="#213EA7" />
-          </Pressable>
+          </Pressable>}
         </View>
 
-        <View style={styles.daySegmentedBar}>
+        {!tripId && <View style={styles.daySegmentedBar}>
           {[
             { key: "today", label: "Today" },
             { key: "yesterday", label: "Yesterday" },
@@ -443,7 +461,7 @@ export default function RouteReplayScreen({ navigation, route }) {
               </Pressable>
             );
           })}
-        </View>
+        </View>}
 
         <View style={styles.modeRow} pointerEvents="box-none">
           <View style={styles.modeTabs}>
@@ -587,12 +605,12 @@ export default function RouteReplayScreen({ navigation, route }) {
                 </AppText>
               </View>
             </View>
-            <View style={styles.row}>
+            {!tripId && <View style={styles.row}>
               {preset !== "last7" && (
                 <Button label="Last 7 days" style={styles.flex} onPress={() => setPreset("last7")} />
               )}
               <Button label="Choose dates" variant="secondary" style={styles.flex} onPress={openCustom} />
-            </View>
+            </View>}
           </View>
         )}
 
@@ -783,7 +801,7 @@ export default function RouteReplayScreen({ navigation, route }) {
       </View>
 
       {/* 5. Range presets */}
-      <Modal visible={rangeOpen} transparent animationType="fade" onRequestClose={() => setRangeOpen(false)}>
+      <Modal visible={rangeOpen} transparent statusBarTranslucent navigationBarTranslucent animationType="fade" onRequestClose={() => setRangeOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setRangeOpen(false)}>
           <Pressable style={[styles.sheet, { paddingBottom: insets.bottom + 18 }]} onPress={(e) => e.stopPropagation?.()}>
             <View style={styles.between}>
@@ -822,7 +840,7 @@ export default function RouteReplayScreen({ navigation, route }) {
       </Modal>
 
       {/* 6. Custom dates */}
-      <Modal visible={customOpen} transparent animationType="slide" onRequestClose={() => setCustomOpen(false)}>
+      <Modal visible={customOpen} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => setCustomOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setCustomOpen(false)}>
           <Pressable style={[styles.sheet, { paddingBottom: insets.bottom + 18 }]} onPress={(e) => e.stopPropagation?.()}>
             <View style={styles.between}>
