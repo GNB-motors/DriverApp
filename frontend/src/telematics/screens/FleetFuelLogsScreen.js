@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Pressable,
   ActivityIndicator,
   Modal,
   TextInput,
@@ -19,12 +18,17 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
+import * as Crypto from 'expo-crypto';
 import { Card, BackHeader } from '../../components/ui';
+import SelectField from '../../components/ui/SelectField';
 import { CardListSkeleton } from '../components/SkeletonLoader';
-import { OnboardingEmptyCard, QuickEmptyActions } from '../components/OnboardingEmptyCard';
-import { SearchableTruckPicker } from '../components/SearchableTruckPicker';
+import { OnboardingEmptyCard } from '../components/OnboardingEmptyCard';
+import { SearchablePicker, SearchableTruckPicker } from '../components/SearchableTruckPicker';
 import { useManagerData } from '../context/ManagerDataContext';
-import { useAuth } from '../../context/AuthContext';
+import DateField from '../workflows/DateField';
+import { istDay } from '../services/ownerReport';
+import { recordId } from '../services/telematicsApi';
+import { manualFuelPayload, todayFuelSummary } from '../services/fleetFuel';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -47,12 +51,14 @@ function resolveImageUrl(url) {
 }
 
 function formatINR(val) {
+  if (val == null) return '—';
   const num = Number(val);
   if (!Number.isFinite(num)) return '—';
   return `₹${num.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 }
 
 function formatLitres(val) {
+  if (val == null) return '—';
   const num = Number(val);
   if (!Number.isFinite(num)) return '—';
   return `${num.toLocaleString('en-IN', { maximumFractionDigits: 1 })} L`;
@@ -70,6 +76,7 @@ function formatDateTime(val) {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
+      timeZone: 'Asia/Kolkata',
     });
   } catch {
     return String(val);
@@ -94,20 +101,28 @@ const STATUS_CONFIG = {
     desc: 'Billed diesel differs significantly from tank sensor measurement',
   },
   SLIP_ONLY: {
-    label: 'Slip Only',
+    label: 'Bill recorded',
     icon: 'receipt-outline',
     color: '#2563EB',
     bg: '#EFF6FF',
     border: '#BFDBFE',
-    desc: 'Uploaded bill waiting for or without sensor rise detection',
+    desc: 'A fuel entry was recorded without a matching tank sensor event.',
   },
   UNVERIFIED: {
-    label: 'Missing Slip',
+    label: 'Sensor-recorded refill',
+    icon: 'pulse-outline',
+    color: '#28539E',
+    bg: '#EEF4FF',
+    border: '#CCDDF8',
+    desc: 'The tank sensor recorded this refill. A matching bill has not been linked.',
+  },
+  UNASSESSED: {
+    label: 'Comparison pending',
     icon: 'time-outline',
-    color: '#EA580C',
-    bg: '#FFF7ED',
-    border: '#FED7AA',
-    desc: 'Sensor detected refill, awaiting fuel receipt upload',
+    color: '#475569',
+    bg: '#F1F5F9',
+    border: '#E2E8F0',
+    desc: 'There is not enough sensor data to verify this refill yet.',
   },
   SENSOR_GLITCH: {
     label: 'Sensor Glitch',
@@ -119,9 +134,50 @@ const STATUS_CONFIG = {
   },
 };
 
+const FUEL_TYPES = [
+  ['ALL', 'All fuel'], ['DIESEL', 'Diesel'], ['ADBLUE', 'DEF / AdBlue'],
+];
+
+const FILL_STATUSES = [
+  ['ALL', 'All fills'], ['VERIFIED', 'Verified'], ['UNVERIFIED', 'Sensor recorded'],
+  ['SLIP_ONLY', 'Bill recorded'], ['FLAGGED', 'Variance flagged'], ['UNASSESSED', 'Comparison pending'],
+];
+
+function fuelTypeKey(value) {
+  const key = String(value || 'ALL').toUpperCase();
+  return key === 'DEF' ? 'ADBLUE' : key;
+}
+
+function newManualForm() {
+  return {
+    vehicleId: '', driverId: '', fuelType: 'DIESEL', fillingType: 'FULL_TANK',
+    litres: '', rate: '', amountInr: '', odometerReading: '', stationName: '',
+    refuelTime: null,
+  };
+}
+
+function driverName(driver) {
+  return [driver.firstName, driver.lastName].filter(Boolean).join(' ') || driver.name || 'Driver';
+}
+
+function FuelFilter({ label, options, value, onChange }) {
+  return (
+    <SelectField
+      accessibilityLabel={label}
+      selectedValue={value}
+      onValueChange={onChange}
+      style={s.fuelFilter}
+      triggerStyle={[s.fuelFilterTrigger, value !== 'ALL' && s.fuelFilterActive]}
+      valueStyle={s.fuelFilterValue}
+      chevronColor="#24479C"
+    >
+      {options.map(([key, text]) => <SelectField.Item key={key} value={key} label={text} />)}
+    </SelectField>
+  );
+}
+
 export default function FleetFuelLogsScreen({ navigation, route = {} }) {
   const insets = useSafeAreaInsets();
-  const { token } = useAuth();
   const { service, branchId, data: managerData, loading: managerLoading } = useManagerData();
 
   // Search & Filter state
@@ -129,20 +185,20 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
   const [statusFilter, setStatusFilter] = useState(
     route?.params?.statusFilter || route?.params?.filter || 'ALL'
   ); // ALL, VERIFIED, FLAGGED, SLIP_ONLY, UNVERIFIED
-  const [fuelTypeFilter, setFuelTypeFilter] = useState(route?.params?.fuelType || 'ALL'); // ALL, DIESEL, DEF
+  const [fuelTypeFilter, setFuelTypeFilter] = useState(fuelTypeKey(route?.params?.fuelType));
 
   useEffect(() => {
     if (route?.params?.statusFilter || route?.params?.filter) {
       setStatusFilter(route.params.statusFilter || route.params.filter);
     }
     if (route?.params?.fuelType) {
-      setFuelTypeFilter(route.params.fuelType);
+      setFuelTypeFilter(fuelTypeKey(route.params.fuelType));
     }
     if (route?.params?.plate) {
       setSearch(route.params.plate);
     }
     if (route?.params?.openUpload) {
-      setUploadBillModal(true);
+      setEntryMode('photo');
     }
   }, [route?.params?.statusFilter, route?.params?.filter, route?.params?.fuelType, route?.params?.plate, route?.params?.openUpload]);
 
@@ -150,7 +206,11 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [logs, setLogs] = useState([]);
-  const [meta, setMeta] = useState(null);
+  const listRequest = useRef(0);
+  const [fuelDay, setFuelDay] = useState(() => istDay());
+  const [summaryRequest, setSummaryRequest] = useState(0);
+  const [daySummary, setDaySummary] = useState(null);
+  const [summaryError, setSummaryError] = useState(false);
 
   // Selected Log for detail drawer modal
   const [selectedLog, setSelectedLog] = useState(null);
@@ -164,49 +224,70 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
   }, [managerData]);
 
   // Upload Fuel Bill state
-  const [uploadBillModal, setUploadBillModal] = useState(false);
+  const [entryMode, setEntryMode] = useState(null);
+  const [entryNotice, setEntryNotice] = useState('');
   const [uploadFiles, setUploadFiles] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
-  const [uploadSuccess, setUploadSuccess] = useState('');
   const [selectedTruckId, setSelectedTruckId] = useState('');
   const [fuelType, setFuelType] = useState('DIESEL');
   const [fillingType, setFillingType] = useState('FULL_TANK');
 
   // Enter by Hand state
-  const [manualFuelModal, setManualFuelModal] = useState(false);
-  const [manualForm, setManualForm] = useState({
-    vehicleId: '',
-    fuelType: 'DIESEL',
-    fillingType: 'FULL_TANK',
-    litres: '',
-    rate: '',
-    amountInr: '',
-    odometerReading: '',
-    stationName: '',
-    refuelTime: new Date().toISOString().slice(0, 16),
-  });
+  const [manualForm, setManualForm] = useState(newManualForm);
   const [manualSubmitting, setManualSubmitting] = useState(false);
   const [manualError, setManualError] = useState('');
-  const [manualSuccess, setManualSuccess] = useState('');
-
-  // Bulk WhatsApp Chat state
-  const [whatsappChatModal, setWhatsappChatModal] = useState(false);
-  const [chatZipFile, setChatZipFile] = useState(null);
-  const [chatUploading, setChatUploading] = useState(false);
-  const [chatUploadPercent, setChatUploadPercent] = useState(0);
-  const [chatJobStatus, setChatJobStatus] = useState(null);
-  const chatPollTimer = useRef(null);
+  const [driverOptions, setDriverOptions] = useState(null);
+  const [driverLoadError, setDriverLoadError] = useState(false);
+  const [driverRequest, setDriverRequest] = useState(0);
+  const entryBusy = uploading || manualSubmitting;
+  const summaryKey = `${branchId}:${fuelDay}:${summaryRequest}`;
+  const visibleSummary = daySummary?.key === summaryKey ? daySummary.data : null;
 
   useEffect(() => {
-    return () => {
-      if (chatPollTimer.current) clearInterval(chatPollTimer.current);
-    };
+    const timer = setInterval(() => setFuelDay(istDay()), 60_000);
+    return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!service) return;
+    let active = true;
+    setSummaryError(false);
+    const scope = branchId === 'all' ? undefined : branchId;
+    service.unifiedFuelLogs({ limit: 1, from: fuelDay, to: fuelDay }, scope)
+      .then((response) => {
+        if (!active) return;
+        const data = todayFuelSummary(response);
+        if (data) setDaySummary({ key: summaryKey, data });
+        else setSummaryError(true);
+      })
+      .catch(() => {
+        if (active) setSummaryError(true);
+      });
+    return () => { active = false; };
+  }, [service, branchId, fuelDay, summaryKey]);
+
+  useEffect(() => {
+    setManualForm(newManualForm());
+    setSelectedTruckId('');
+    setUploadFiles([]);
+  }, [branchId]);
+
+  useEffect(() => {
+    if (entryMode !== 'manual' || !service) return;
+    let active = true;
+    setDriverOptions(null);
+    setDriverLoadError(false);
+    service.fuelDrivers(branchId)
+      .then((rows) => { if (active) setDriverOptions(rows); })
+      .catch(() => { if (active) setDriverLoadError(true); });
+    return () => { active = false; };
+  }, [service, branchId, entryMode, driverRequest]);
 
   // Fetch fuel logs from unified endpoint
   const loadFuelLogs = useCallback(async (isRefresh = false) => {
     if (!service) return;
+    const request = ++listRequest.current;
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
 
@@ -216,43 +297,53 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
       const res = await service.unifiedFuelLogs({ limit: 100 }, bId);
       const dataObj = res?.data || res;
       const items = dataObj?.items || dataObj?.records || (Array.isArray(dataObj) ? dataObj : []);
-      const resolved = items.length > 0 ? items : (Array.isArray(managerData?.fuel) && managerData.fuel.length > 0 ? managerData.fuel : []);
-      setLogs(resolved);
-      const resolvedMeta = (!Array.isArray(dataObj) && dataObj?.meta) || res?.meta || null;
-      if (resolvedMeta) {
-        setMeta(resolvedMeta);
-      }
+      if (request === listRequest.current) setLogs(items);
     } catch {
       // Fallback to standard fuel-logs if unified encounters error
       try {
         const fallbackRes = await service.fuelLogs({ limit: 100 }, bId);
-        const fallbackItems = fallbackRes?.data?.items || fallbackRes?.data || (Array.isArray(fallbackRes) ? fallbackRes : []);
-        const resolvedFallback = fallbackItems.length > 0 ? fallbackItems : (Array.isArray(managerData?.fuel) ? managerData.fuel : []);
-        setLogs(resolvedFallback);
+        const fallbackItems = fallbackRes?.data?.items || fallbackRes?.data || fallbackRes;
+        if (request === listRequest.current) {
+          setLogs(Array.isArray(fallbackItems) ? fallbackItems : managerData?.fuel || []);
+        }
       } catch {
-        setLogs(Array.isArray(managerData?.fuel) ? managerData.fuel : []);
+        if (request === listRequest.current) setLogs(managerData?.fuel || []);
       }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === listRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [service, branchId, managerData?.fuel]);
 
   useEffect(() => {
     loadFuelLogs();
+    return () => { listRequest.current += 1; };
   }, [loadFuelLogs]);
+
+  const reloadSummary = () => {
+    setFuelDay(istDay());
+    setSummaryRequest((request) => request + 1);
+  };
+  const refreshFuel = () => {
+    reloadSummary();
+    loadFuelLogs(true);
+  };
 
   // Normalized logs list
   const normalizedLogs = useMemo(() => {
     return logs.map((item) => {
       const slip = item.slip || (item.source === 'SLIP' ? item : null);
       const sensor = item.sensor || (item.source === 'SENSOR' ? item : null);
-      const status = String(item.verificationStatus || item.status || 'SLIP_ONLY').toUpperCase();
+      const reportedStatus = String(item.verificationStatus || item.status || '').toUpperCase();
+      const status = Object.hasOwn(STATUS_CONFIG, reportedStatus) ? reportedStatus : sensor ? 'UNVERIFIED' : 'SLIP_ONLY';
 
-      const litres = Number(item.litres || slip?.litres || sensor?.litres || 0);
-      const amount = Number(slip?.totalAmount || slip?.amount || item.amount || 0);
-      const rate = Number(slip?.rate || item.rate || (litres > 0 && amount > 0 ? (amount / litres).toFixed(2) : 0));
-      const fuelType = String(slip?.fuelType || item.fuelType || (sensor ? 'DIESEL' : 'DIESEL')).toUpperCase();
+      const litres = Number(item.litres ?? slip?.litres ?? sensor?.litres ?? 0);
+      const rawAmount = slip?.totalAmount ?? slip?.amount ?? item.totalAmount ?? item.amount;
+      const amount = rawAmount == null ? null : Number(rawAmount);
+      const rate = Number(slip?.rate ?? item.rate ?? (litres > 0 && amount != null ? (amount / litres).toFixed(2) : 0));
+      const fuelType = fuelTypeKey(slip?.fuelType || item.fuelType || 'DIESEL');
       const fillingType = slip?.fillingType || item.fillingType || null;
       const station = slip?.stationName || item.station || item.place?.name || sensor?.fuelPumpName || null;
       const location = slip?.location || item.location || (station ? `${station}` : null);
@@ -271,8 +362,8 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
       return {
         id: item.id || item._id,
         raw: item,
-        vehicleNumber: String(item.vehicleNumber || item.vehicleReg || item.registrationNumber || slip?.vehicleNumber || '').toUpperCase(),
-        vehicleModel: item.vehicleModel || item.model || 'Heavy Commercial Vehicle',
+        vehicleNumber: String(item.vehicleNumber || item.vehicleReg || item.registrationNumber || slip?.vehicleNumber || item.vehicleId?.registrationNumber || '').toUpperCase(),
+        vehicleModel: item.vehicleModel || item.model || item.vehicleId?.model || 'Heavy Commercial Vehicle',
         vehicleId: item.vehicleId,
         date,
         status,
@@ -302,9 +393,9 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
       if (search.trim()) {
         const q = search.trim().toLowerCase();
         const plateMatch = log.vehicleNumber.toLowerCase().includes(q);
-        const stationMatch = (log.station || '').toLowerCase().includes(q);
-        const locationMatch = (log.location || '').toLowerCase().includes(q);
-        const driverMatch = (log.driver || '').toLowerCase().includes(q);
+        const stationMatch = String(log.station || '').toLowerCase().includes(q);
+        const locationMatch = String(log.location || '').toLowerCase().includes(q);
+        const driverMatch = String(log.driver || '').toLowerCase().includes(q);
         if (!plateMatch && !stationMatch && !locationMatch && !driverMatch) return false;
       }
 
@@ -322,38 +413,6 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
     });
   }, [normalizedLogs, search, statusFilter, fuelTypeFilter]);
 
-  // Aggregate stats from meta or filtered list
-  const stats = useMemo(() => {
-    let spend = meta?.spend ?? meta?.totalSpendInr ?? 0;
-    let litres = meta?.litres ?? meta?.totalLitres ?? 0;
-    let verified = meta?.verified ?? 0;
-    let flagged = meta?.flagged ?? 0;
-
-    if (!spend || !litres) {
-      spend = 0;
-      litres = 0;
-      verified = 0;
-      flagged = 0;
-      normalizedLogs.forEach((l) => {
-        spend += l.amount;
-        litres += l.litres;
-        if (l.status === 'VERIFIED') verified++;
-        if (l.status === 'FLAGGED') flagged++;
-      });
-    }
-
-    const avgRate = litres > 0 ? (spend / litres).toFixed(2) : '—';
-
-    return {
-      totalRecords: normalizedLogs.length,
-      spend,
-      litres,
-      avgRate,
-      verified,
-      flagged,
-    };
-  }, [meta, normalizedLogs]);
-
   // Open receipt in lightbox
   const handleOpenReceipt = (url) => {
     if (!url) {
@@ -361,6 +420,18 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
       return;
     }
     setLightboxUrl(url);
+  };
+
+  const closeEntry = () => {
+    if (!entryBusy) setEntryMode(null);
+  };
+
+  const addBillFiles = (assets) => {
+    const selectedFiles = assets.map((asset) => ({
+      ...asset,
+      captureId: Crypto.randomUUID(),
+    }));
+    setUploadFiles((files) => [...files, ...selectedFiles]);
   };
 
   // Upload Handlers for Fuel Bill
@@ -371,7 +442,7 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
         mediaTypes: ['images'],
       });
       if (!res.canceled && res.assets && res.assets.length > 0) {
-        setUploadFiles((prev) => [...prev, ...res.assets]);
+        addBillFiles(res.assets);
       }
     } catch {
       Alert.alert('Camera Error', 'Could not access device camera.');
@@ -386,7 +457,7 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
         mediaTypes: ['images'],
       });
       if (!res.canceled && res.assets && res.assets.length > 0) {
-        setUploadFiles((prev) => [...prev, ...res.assets]);
+        addBillFiles(res.assets);
       }
     } catch {
       Alert.alert('Gallery Error', 'Could not open photo library.');
@@ -401,7 +472,7 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
         multiple: true,
       });
       if (!res.canceled && res.assets && res.assets.length > 0) {
-        setUploadFiles((prev) => [...prev, ...res.assets]);
+        addBillFiles(res.assets);
       }
     } catch {
       Alert.alert('File Error', 'Could not pick files.');
@@ -409,17 +480,19 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
   };
 
   const submitManagerBillUpload = async () => {
+    if (entryBusy) return;
     if (!uploadFiles.length) {
-      setUploadError('Please take a photo or select at least one bill image.');
+      setUploadError('Take a photo or select a bill file.');
       return;
     }
     setUploading(true);
     setUploadError('');
-    setUploadSuccess('');
     const bId = branchId === 'all' ? undefined : branchId;
+    const saveFromPhoto = uploadFiles.length === 1 && selectedTruckId
+      && !uploadFiles[0].captureOnly && uploadFiles[0].mimeType !== 'application/pdf';
 
     try {
-      if (uploadFiles.length === 1 && selectedTruckId) {
+      if (saveFromPhoto) {
         await service.uploadBillPhoto(
           uploadFiles[0],
           {
@@ -429,22 +502,21 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
           },
           bId
         );
-        setUploadSuccess('Bill uploaded & saved successfully!');
+        setEntryNotice('Bill photo uploaded.');
       } else {
-        const vehicle = vehicles.find((v) => (v.id || v._id) === selectedTruckId);
-        const truckPlate = vehicle?.registrationNumber || '';
-        for (let i = 0; i < uploadFiles.length; i++) {
-          const clientId = `upload-${Date.now()}-${i}`;
-          await service.uploadBillCapture(uploadFiles[i], clientId, { truck: truckPlate, kind: fuelType }, bId);
+        const vehicle = vehicles.find((v) => recordId(v) === selectedTruckId);
+        const truckPlate = vehicle?.registrationNumber || vehicle?.plate || '';
+        setUploadFiles((files) => files.map((asset) => ({ ...asset, captureOnly: true })));
+        for (const asset of uploadFiles) {
+          await service.uploadBillCapture(asset, asset.captureId, { truck: truckPlate, kind: fuelType }, bId);
+          setUploadFiles((files) => files.filter((file) => file.captureId !== asset.captureId));
         }
-        setUploadSuccess(`${uploadFiles.length} bill(s) uploaded successfully!`);
+        setEntryNotice(uploadFiles.length === 1 ? 'Bill sent for review.' : `${uploadFiles.length} bills sent for review.`);
       }
       setUploadFiles([]);
-      loadFuelLogs(true);
-      setTimeout(() => {
-        setUploadBillModal(false);
-        setUploadSuccess('');
-      }, 1500);
+      setSelectedTruckId('');
+      setEntryMode(null);
+      refreshFuel();
     } catch (err) {
       setUploadError(err?.message || 'Upload failed. Please try again.');
     } finally {
@@ -452,482 +524,126 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
     }
   };
 
-  // Enter by Hand Manual Submit
   const submitManualFuelLog = async () => {
-    if (!manualForm.vehicleId) {
-      setManualError('Please select a vehicle first.');
-      return;
-    }
-    const litresNum = Number(manualForm.litres);
-    if (!litresNum || litresNum <= 0 || isNaN(litresNum)) {
-      setManualError('Please enter a valid fuel volume in litres.');
-      return;
-    }
-    setManualSubmitting(true);
+    if (entryBusy) return;
     setManualError('');
-    setManualSuccess('');
-
     try {
-      const payload = {
-        vehicleId: manualForm.vehicleId,
-        fuelType: manualForm.fuelType,
-        fillingType: manualForm.fillingType,
-        litres: litresNum,
-        rate: manualForm.rate ? Number(manualForm.rate) : undefined,
-        totalCost: manualForm.amountInr
-          ? Number(manualForm.amountInr)
-          : manualForm.rate && litresNum
-          ? Number((Number(manualForm.rate) * litresNum).toFixed(2))
-          : undefined,
-        odometerReading: manualForm.odometerReading ? Number(manualForm.odometerReading) : undefined,
-        petrolPump: manualForm.stationName.trim() || undefined,
-        refuelTime: manualForm.refuelTime
-          ? new Date(manualForm.refuelTime).toISOString()
-          : new Date().toISOString(),
-      };
-
+      const payload = manualFuelPayload(manualForm);
+      setManualSubmitting(true);
       await service.fuelSave(payload);
-      setManualSuccess('Fuel log recorded successfully!');
-      loadFuelLogs(true);
-      setTimeout(() => {
-        setManualFuelModal(false);
-        setManualSuccess('');
-      }, 1200);
-    } catch (err) {
-      setManualError(err?.message || 'Could not record fuel log. Please try again.');
+      setManualForm(newManualForm());
+      setEntryNotice('Fuel entry saved.');
+      setEntryMode(null);
+      refreshFuel();
+    } catch (error) {
+      setManualError(error?.message || 'Could not save the fuel entry. Please try again.');
     } finally {
       setManualSubmitting(false);
     }
   };
 
-  // WhatsApp Chat Bulk Upload
-  const pickZipFile = async () => {
-    try {
-      const res = await DocumentPicker.getDocumentAsync({
-        type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
-        copyToCacheDirectory: true,
-      });
-      if (!res.canceled && res.assets && res.assets.length > 0) {
-        setChatZipFile(res.assets[0]);
-      }
-    } catch {
-      Alert.alert('Error', 'Could not select zip file.');
-    }
-  };
-
-  const submitWhatsappChatUpload = async () => {
-    if (!chatZipFile) {
-      Alert.alert('Select File', 'Please select a WhatsApp chat export .zip file first.');
-      return;
-    }
-    setChatUploading(true);
-    setChatUploadPercent(0);
-    setChatJobStatus('Uploading chat archive to server…');
-
-    try {
-      const res = await service.uploadWhatsappExport(chatZipFile, (progressEvent) => {
-        if (progressEvent.total) {
-          const pct = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-          setChatUploadPercent(pct);
-        }
-      });
-
-      const jobId = res?.jobId || res?.data?.jobId;
-      if (jobId) {
-        setChatJobStatus('Chat uploaded! Processing media and fuel receipts on server…');
-        let pollCount = 0;
-        chatPollTimer.current = setInterval(async () => {
-          pollCount += 1;
-          try {
-            const job = await service.getChatExportJob(jobId);
-            if (job?.status === 'completed' || job?.completed || pollCount > 30) {
-              clearInterval(chatPollTimer.current);
-              setChatUploading(false);
-              setChatJobStatus('Chat archive imported successfully!');
-              loadFuelLogs(true);
-              setTimeout(() => {
-                setWhatsappChatModal(false);
-                setChatZipFile(null);
-                setChatJobStatus(null);
-              }, 1800);
-            }
-          } catch {
-            if (pollCount > 25) {
-              clearInterval(chatPollTimer.current);
-              setChatUploading(false);
-              loadFuelLogs(true);
-            }
-          }
-        }, 3000);
-      } else {
-        setChatUploading(false);
-        Alert.alert('Import Started', 'WhatsApp chat upload received. Processing in background.');
-        setWhatsappChatModal(false);
-        setChatZipFile(null);
-        loadFuelLogs(true);
-      }
-    } catch (err) {
-      setChatUploading(false);
-      Alert.alert('Upload Failed', err?.message || 'Could not process WhatsApp chat export.');
-    }
-  };
-
   return (
     <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
-      {/* R12 Flat Header w/ + Bill pill */}
       <BackHeader
-        title="Fuel today"
+        title="Fuel"
         onBack={() => navigation.goBack()}
         right={
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="+ Bill"
             onPress={() => {
-              setUploadFiles([]);
               setUploadError('');
-              setUploadSuccess('');
-              setUploadBillModal(true);
+              setManualError('');
+              setEntryNotice('');
+              setEntryMode('photo');
             }}
-            style={{
-              minHeight: 40,
-              paddingHorizontal: 12,
-              borderRadius: 12,
-              backgroundColor: '#EAEEFF',
-              justifyContent: 'center',
-            }}
+            style={s.addBillButton}
           >
-            <Text style={{ fontSize: 14, fontWeight: '700', color: '#213EA7' }}>
-              + Bill
-            </Text>
+            <Ionicons name="add" size={17} color="#FFFFFF" />
+            <Text style={s.addBillText}>Bill</Text>
           </TouchableOpacity>
         }
       />
 
       <ScrollView
         contentContainerStyle={s.scrollContent}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => loadFuelLogs(true)} />
-        }
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshFuel} />}
       >
-        <Text style={{ fontSize: 15, color: '#555E74' }}>
-          <Text style={{ fontWeight: '800', color: '#171C30' }}>{formatINR(stats.spend)}</Text> · {formatLitres(stats.litres)} · {normalizedLogs.length} fills
-        </Text>
-
-        {/* R12 IN THE TANK NOW live tank gauge grid */}
-        {vehicles.length > 0 && (
-          <View style={{ gap: 6 }}>
-            <Text style={{ fontSize: 12, fontWeight: '700', letterSpacing: 0.72, color: '#555E74', paddingHorizontal: 4 }}>
-              IN THE TANK NOW
-            </Text>
-            <View
-              style={{
-                borderRadius: 18,
-                backgroundColor: '#FFFFFF',
-                borderWidth: 1,
-                borderColor: '#E2E6EF',
-                paddingHorizontal: 14,
-                paddingVertical: 12,
-                flexDirection: 'row',
-                flexWrap: 'wrap',
-                gap: 12,
-              }}
-            >
-              {vehicles.slice(0, 6).map((v) => {
-                const litres = v.fuelLitres ?? v.primaryFuelLevel;
-                const pct = v.fuelPercent ?? (Number.isFinite(litres) ? Math.min(100, Math.round(litres / 4)) : 0);
-                const low = Number.isFinite(litres) && litres < 150;
-                return (
-                  <View key={v.id} style={{ width: '47%', gap: 4 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                      <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#171C30' }} numberOfLines={1}>
-                        {v.plate}
-                      </Text>
-                      <Text style={{ fontSize: 12.5, color: '#555E74' }}>
-                        {Number.isFinite(litres) ? `${Math.round(litres)} L` : 'offline'}
-                      </Text>
-                    </View>
-                    <View style={{ height: 6, borderRadius: 3, backgroundColor: '#ECEEF3', overflow: 'hidden' }}>
-                      <View
-                        style={{
-                          height: '100%',
-                          borderRadius: 3,
-                          width: `${pct}%`,
-                          backgroundColor: low ? '#B47A00' : '#213EA7',
-                        }}
-                      />
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
-        {/* R12 AdBlue check link row */}
-        <TouchableOpacity
-          onPress={() => navigation.navigate('AdBlue / DEF')}
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
-            minHeight: 54,
-            paddingHorizontal: 16,
-            borderRadius: 18,
-            backgroundColor: '#FFFFFF',
-            borderWidth: 1,
-            borderColor: '#E2E6EF',
-          }}
-        >
-          <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: '#171C30' }}>
-            AdBlue check
-          </Text>
-          <Text style={{ fontSize: 14, fontWeight: '700', color: '#725000' }}>
-            Inspect dosing
-          </Text>
-          <Ionicons name="chevron-forward" size={16} color="#555E74" />
-        </TouchableOpacity>
-        {/* Context Banner for Diesel Billed / Fuel Logs */}
-        {(fuelTypeFilter === 'DIESEL' || route?.params?.title) && (
-          <View style={s.contextBanner}>
-            <View style={s.contextBannerHeader}>
-              <View style={s.contextBannerIconWrap}>
-                <Ionicons name="water" size={20} color="#0D9488" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.contextBannerTitle}>
-                  {route?.params?.title || 'Diesel Billing & Sensor Audit'}
-                </Text>
-                <Text style={s.contextBannerSubtitle}>
-                  Reconciles physical fuel bills and driver slips against telemetry fuel tank rise sensors
-                </Text>
-              </View>
-            </View>
-
-            <View style={s.contextBannerKpiRow}>
-              <View style={s.contextBannerKpiCol}>
-                <Text style={s.contextBannerKpiLabel}>BILLED DIESEL</Text>
-                <Text style={s.contextBannerKpiVal}>{formatINR(stats.spend)}</Text>
-              </View>
-              <View style={s.contextBannerDivider} />
-              <View style={s.contextBannerKpiCol}>
-                <Text style={s.contextBannerKpiLabel}>VOLUME</Text>
-                <Text style={s.contextBannerKpiVal}>{formatLitres(stats.litres)}</Text>
-              </View>
-              <View style={s.contextBannerDivider} />
-              <View style={s.contextBannerKpiCol}>
-                <Text style={s.contextBannerKpiLabel}>AVG RATE</Text>
-                <Text style={s.contextBannerKpiVal}>
-                  {stats.avgRate !== '—' ? `₹${stats.avgRate}/L` : '—'}
-                </Text>
-              </View>
-            </View>
-          </View>
-        )}
-        {/* Top Action Bar: Upload Fuel Bill, Enter by Hand, Bulk WhatsApp */}
-        <View style={s.actionRow}>
-          <TouchableOpacity
-            style={[s.actionBtn, s.primaryActionBtn]}
-            onPress={() => {
-              setUploadFiles([]);
-              setUploadError('');
-              setUploadSuccess('');
-              setUploadBillModal(true);
-            }}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="camera" size={16} color="#FFFFFF" />
-            <Text style={s.primaryActionText}>Upload Fuel Bill</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[s.actionBtn, s.handActionBtn]}
-            onPress={() => {
-              setManualError('');
-              setManualSuccess('');
-              setManualForm({
-                vehicleId: '',
-                fuelType: 'DIESEL',
-                fillingType: 'FULL_TANK',
-                litres: '',
-                rate: '',
-                amountInr: '',
-                odometerReading: '',
-                stationName: '',
-                refuelTime: new Date().toISOString().slice(0, 16),
-              });
-              setManualFuelModal(true);
-            }}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="create-outline" size={16} color="#0D9488" />
-            <Text style={s.handActionText}>Enter by Hand</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[s.actionBtn, s.secondaryActionBtn]}
-            onPress={() => {
-              setChatZipFile(null);
-              setChatJobStatus(null);
-              setChatUploadPercent(0);
-              setWhatsappChatModal(true);
-            }}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="cloud-upload-outline" size={16} color="#1A56DB" />
-            <Text style={s.secondaryActionText}>Bulk WhatsApp</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* 2. Top KPI Summary Strip */}
-        <View style={s.kpiGrid}>
-          <View style={s.kpiCard}>
-            <View style={s.kpiIconWrapBlue}>
-              <Ionicons name="wallet-outline" size={18} color="#1A56DB" />
-            </View>
-            <View>
-              <Text style={s.kpiLabel}>Total Spend</Text>
-              <Text style={s.kpiValue} numberOfLines={1}>
-                {formatINR(stats.spend)}
-              </Text>
-            </View>
-          </View>
-
-          <View style={s.kpiCard}>
-            <View style={s.kpiIconWrapGreen}>
-              <Ionicons name="water-outline" size={18} color="#059669" />
-            </View>
-            <View>
-              <Text style={s.kpiLabel}>Volume</Text>
-              <Text style={s.kpiValue} numberOfLines={1}>
-                {formatLitres(stats.litres)}
-              </Text>
-            </View>
-          </View>
-
-          <View style={s.kpiCard}>
-            <View style={s.kpiIconWrapEmerald}>
-              <Ionicons name="checkmark-done" size={18} color="#10B981" />
-            </View>
-            <View>
-              <Text style={s.kpiLabel}>Verified Fills</Text>
-              <Text style={s.kpiValue} numberOfLines={1}>
-                {stats.verified}
-              </Text>
-            </View>
-          </View>
-
-          <View style={s.kpiCard}>
-            <View style={s.kpiIconWrapAmber}>
-              <Ionicons name="alert" size={18} color="#D97706" />
-            </View>
-            <View>
-              <Text style={s.kpiLabel}>Flagged Fills</Text>
-              <Text style={s.kpiValue} numberOfLines={1}>
-                {stats.flagged}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* 3. Search Bar */}
         <View style={s.searchWrap}>
-          <Ionicons name="search-outline" size={18} color="#94A3B8" style={s.searchIcon} />
+          <Ionicons name="search-outline" size={18} color="#53709D" />
           <TextInput
             style={s.searchInput}
-            placeholder="Search by truck plate, pump, driver…"
-            placeholderTextColor="#94A3B8"
+            accessibilityLabel="Search refills"
+            placeholder="Search truck, station, or driver"
+            placeholderTextColor="#667890"
             value={search}
             onChangeText={setSearch}
-            clearButtonMode="while-editing"
+            autoCorrect={false}
           />
           {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-              <Ionicons name="close-circle" size={18} color="#94A3B8" />
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={18} color="#53709D" />
             </TouchableOpacity>
           )}
         </View>
 
-        {/* 4. Filter Chips Row */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={s.filterRow}
-        >
-          <TouchableOpacity
-            style={[s.filterChip, statusFilter === 'ALL' && s.filterChipActive]}
-            onPress={() => setStatusFilter('ALL')}
-          >
-            <Text style={[s.filterChipText, statusFilter === 'ALL' && s.filterChipTextActive]}>
-              All Fills ({normalizedLogs.length})
-            </Text>
-          </TouchableOpacity>
+        <View style={s.fuelFilters}>
+          <FuelFilter label="Fuel type" options={FUEL_TYPES} value={fuelTypeFilter} onChange={setFuelTypeFilter} />
+          <FuelFilter label="Refill status" options={FILL_STATUSES} value={statusFilter} onChange={setStatusFilter} />
+        </View>
 
-          <TouchableOpacity
-            style={[s.filterChip, statusFilter === 'VERIFIED' && s.filterChipActiveGreen]}
-            onPress={() => setStatusFilter('VERIFIED')}
-          >
-            <View style={[s.chipDot, { backgroundColor: '#059669' }]} />
-            <Text style={[s.filterChipText, statusFilter === 'VERIFIED' && s.filterChipTextGreen]}>
-              Verified
-            </Text>
-          </TouchableOpacity>
+        <View style={s.todayCard}>
+          <View style={s.todayIcon}>
+            <Ionicons name="wallet-outline" size={20} color="#24479C" />
+          </View>
+          <View style={s.todayCopy}>
+            <Text style={s.todayLabel}>Fuel spend today</Text>
+            {visibleSummary ? (
+              <Text style={s.todayAmount}>{formatINR(visibleSummary.spend)}</Text>
+            ) : summaryError ? (
+              <TouchableOpacity accessibilityRole="button" onPress={reloadSummary}>
+                <Text style={s.todayRetry}>Unavailable ? Retry</Text>
+              </TouchableOpacity>
+            ) : (
+              <ActivityIndicator accessibilityLabel="Loading today's fuel spend" size="small" color="#24479C" style={s.todayLoader} />
+            )}
+          </View>
+          {visibleSummary?.count != null && (
+            <View style={s.todayVolume}>
+              <Text style={s.todayVolumeValue}>{visibleSummary.count} {visibleSummary.count === 1 ? 'refill' : 'refills'}</Text>
+              {visibleSummary.litres != null && <Text style={s.todayLabel}>{formatLitres(visibleSummary.litres)}</Text>}
+            </View>
+          )}
+        </View>
 
-          <TouchableOpacity
-            style={[s.filterChip, statusFilter === 'FLAGGED' && s.filterChipActiveAmber]}
-            onPress={() => setStatusFilter('FLAGGED')}
-          >
-            <View style={[s.chipDot, { backgroundColor: '#D97706' }]} />
-            <Text style={[s.filterChipText, statusFilter === 'FLAGGED' && s.filterChipTextAmber]}>
-              Flagged Variance
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[s.filterChip, statusFilter === 'SLIP_ONLY' && s.filterChipActiveBlue]}
-            onPress={() => setStatusFilter('SLIP_ONLY')}
-          >
-            <View style={[s.chipDot, { backgroundColor: '#2563EB' }]} />
-            <Text style={[s.filterChipText, statusFilter === 'SLIP_ONLY' && s.filterChipTextBlue]}>
-              Slip Only
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[s.filterChip, statusFilter === 'UNVERIFIED' && s.filterChipActiveOrange]}
-            onPress={() => setStatusFilter('UNVERIFIED')}
-          >
-            <View style={[s.chipDot, { backgroundColor: '#EA580C' }]} />
-            <Text style={[s.filterChipText, statusFilter === 'UNVERIFIED' && s.filterChipTextOrange]}>
-              Missing Slip
-            </Text>
-          </TouchableOpacity>
-        </ScrollView>
-
-        {/* 5. Fuel Type Sub-Filter */}
-        <View style={s.subFilterRow}>
-          <Text style={s.subFilterLabel}>Fuel Type:</Text>
-          {['ALL', 'DIESEL', 'DEF'].map((t) => (
-            <TouchableOpacity
-              key={t}
-              style={[s.subChip, fuelTypeFilter === t && s.subChipActive]}
-              onPress={() => setFuelTypeFilter(t)}
-            >
-              <Text style={[s.subChipText, fuelTypeFilter === t && s.subChipTextActive]}>
-                {t === 'ALL' ? 'All' : t === 'DIESEL' ? 'Diesel' : 'AdBlue / DEF'}
-              </Text>
+        {entryNotice ? (
+          <View style={s.entryNotice}>
+            <Ionicons name="checkmark-circle-outline" size={18} color="#24479C" />
+            <Text accessibilityRole="alert" style={s.entryNoticeText}>{entryNotice}</Text>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss message" onPress={() => setEntryNotice('')} hitSlop={8}>
+              <Ionicons name="close" size={16} color="#24479C" />
             </TouchableOpacity>
-          ))}
+          </View>
+        ) : null}
+
+        <View style={s.historyHeading}>
+          <Text style={s.historyTitle}>{route?.params?.title || 'Refill history'}</Text>
+          <TouchableOpacity accessibilityRole="button" style={s.adBlueLink} onPress={() => navigation.navigate('AdBlue / DEF')}>
+            <Text style={s.adBlueLinkText}>AdBlue / DEF</Text>
+            <Ionicons name="chevron-forward" size={15} color="#24479C" />
+          </TouchableOpacity>
         </View>
 
         {/* 6. List / Cards Container */}
         {(loading || (managerLoading && !managerData)) && !refreshing ? (
-          <CardListSkeleton count={4} showStats statCount={3} />
+          <CardListSkeleton count={4} />
         ) : filteredLogs.length === 0 ? (
           !managerLoading && managerData && vehicles.length === 0 ? (
             <OnboardingEmptyCard
               navigation={navigation}
               missingTrucks
               missingDrivers={!(managerData?.drivers || []).length}
-              showQuickFuel
-              onAddFuel={() => setUploadBillModal(true)}
             />
           ) : (
             <Card style={s.emptyCard}>
@@ -950,11 +666,6 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
                   <Text style={s.resetFilterText}>Clear Filters</Text>
                 </TouchableOpacity>
               )}
-              <QuickEmptyActions
-                navigation={navigation}
-                onAddFuel={() => setUploadBillModal(true)}
-                style={{ marginTop: 14, width: '100%' }}
-              />
             </Card>
           )
         ) : (
@@ -1002,14 +713,14 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
                 {/* Primary Metrics Grid: Litres, Amount, Rate */}
                 <View style={s.metricsRow}>
                   <View style={s.metricItem}>
-                    <Text style={s.metricLabel}>Diesel Filled</Text>
+                    <Text style={s.metricLabel}>{log.fuelType === 'ADBLUE' ? 'DEF refilled' : 'Diesel refilled'}</Text>
                     <Text style={s.metricValueGreen}>{formatLitres(log.litres)}</Text>
                   </View>
 
                   <View style={s.metricDivider} />
 
                   <View style={s.metricItem}>
-                    <Text style={s.metricLabel}>Total Amount</Text>
+                    <Text style={s.metricLabel}>Recorded cost</Text>
                     <Text style={s.metricValueDark}>{formatINR(log.amount)}</Text>
                   </View>
 
@@ -1093,7 +804,7 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
                   ) : (
                     <View style={s.noReceiptBox}>
                       <Ionicons name="document-outline" size={14} color="#94A3B8" />
-                      <Text style={s.noReceiptText}>No slip uploaded</Text>
+                      <Text style={s.noReceiptText}>{log.status === 'UNVERIFIED' ? 'Tank sensor record' : 'No photo attached'}</Text>
                     </View>
                   )}
 
@@ -1116,6 +827,7 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
         <Modal
           visible={Boolean(selectedLog)}
           animationType="slide"
+          navigationBarTranslucent
           transparent
           statusBarTranslucent
           onRequestClose={() => setSelectedLog(null)}
@@ -1125,7 +837,7 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
               {/* Modal Header */}
               <View style={s.modalHeader}>
                 <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <Text style={s.modalPlate}>{selectedLog.vehicleNumber}</Text>
                     <View
                       style={[
@@ -1162,12 +874,12 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
                 <View style={s.inspectorSection}>
                   <View style={s.sectionTitleRow}>
                     <Ionicons name="receipt-outline" size={16} color="#1A56DB" />
-                    <Text style={s.sectionTitle}>Billed Fuel Details</Text>
+                    <Text style={s.sectionTitle}>Refill details</Text>
                   </View>
 
                   <View style={s.inspectorGrid}>
                     <View style={s.inspectorItem}>
-                      <Text style={s.inspectorLabel}>Billed Litres</Text>
+                      <Text style={s.inspectorLabel}>{selectedLog.status === 'UNVERIFIED' ? 'Sensor-recorded volume' : 'Recorded volume'}</Text>
                       <Text style={s.inspectorVal}>{formatLitres(selectedLog.litres)}</Text>
                     </View>
                     <View style={s.inspectorItem}>
@@ -1183,7 +895,7 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
                     <View style={s.inspectorItem}>
                       <Text style={s.inspectorLabel}>Filling Mode</Text>
                       <Text style={s.inspectorVal}>
-                        {selectedLog.fillingType || 'Full Tank'}
+                        {selectedLog.fillingType === 'FULL_TANK' ? 'Full tank' : selectedLog.fillingType || '—'}
                       </Text>
                     </View>
                     <View style={s.inspectorItemFull}>
@@ -1304,339 +1016,314 @@ export default function FleetFuelLogsScreen({ navigation, route = {} }) {
         </Modal>
       )}
 
-      {/* 9. Upload Fuel Bill Modal */}
-      <Modal visible={uploadBillModal} transparent animationType="slide" statusBarTranslucent>
+      <Modal visible={entryMode != null} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={closeEntry}>
         <View style={s.bottomSheetOverlay}>
           <View style={[s.actionModalCard, { maxHeight: '90%', paddingBottom: Math.max(insets.bottom, 24) }]}>
             <View style={s.modalHeaderRow}>
-              <View>
-                <Text style={s.modalHeading}>Upload Fuel Bill</Text>
-                <Text style={s.modalSub}>Upload bill or meter photo for instant logging</Text>
-              </View>
-              <TouchableOpacity onPress={() => !uploading && setUploadBillModal(false)} hitSlop={8}>
+              <Text style={s.modalHeading}>Add fuel entry</Text>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close fuel entry" disabled={entryBusy} onPress={closeEntry} hitSlop={8}>
                 <Ionicons name="close" size={22} color="#64748B" />
               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={{ gap: 12, paddingVertical: 8 }}>
-              {/* Vehicle Picker */}
-              <SearchableTruckPicker
-                vehicles={vehicles}
-                selectedId={selectedTruckId}
-                onSelect={setSelectedTruckId}
-                label="Vehicle / Truck (Optional for bulk):"
-                placeholder="All / Choose truck (optional)"
-                optional
-              />
-
-              {/* Fuel Type */}
-              <View>
-                <Text style={s.inputLabel}>Fuel Type:</Text>
-                <View style={s.segmentedRow}>
+            <View style={s.entryTabs} accessibilityRole="tablist" accessibilityLabel="Fuel entry method">
+              {[
+                ['photo', 'Add bill photo', 'camera-outline'],
+                ['manual', 'Enter by hand', 'create-outline'],
+              ].map(([mode, label, icon]) => {
+                const active = entryMode === mode;
+                return (
                   <TouchableOpacity
-                    style={[s.segmentBtn, fuelType === 'DIESEL' && s.segmentBtnActive]}
-                    onPress={() => setFuelType('DIESEL')}
+                    key={mode}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active, disabled: entryBusy }}
+                    disabled={entryBusy}
+                    onPress={() => {
+                      setEntryMode(mode);
+                      if (mode === 'manual') {
+                        setManualForm((form) => form.refuelTime ? form : { ...form, refuelTime: new Date().toISOString() });
+                      }
+                    }}
+                    style={[s.entryTab, active && s.entryTabActive]}
                   >
-                    <Text style={[s.segmentText, fuelType === 'DIESEL' && s.segmentTextActive]}>Diesel</Text>
+                    <Ionicons name={icon} size={16} color={active ? '#24479C' : '#475569'} />
+                    <Text style={[s.entryTabText, active && s.entryTabTextActive]}>{label}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[s.segmentBtn, fuelType === 'ADBLUE' && s.segmentBtnActive]}
-                    onPress={() => setFuelType('ADBLUE')}
-                  >
-                    <Text style={[s.segmentText, fuelType === 'ADBLUE' && s.segmentTextActive]}>DEF (AdBlue)</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* Tank Status */}
-              <View>
-                <Text style={s.inputLabel}>Tank Status:</Text>
-                <View style={s.segmentedRow}>
-                  <TouchableOpacity
-                    style={[s.segmentBtn, fillingType === 'FULL_TANK' && s.segmentBtnActive]}
-                    onPress={() => setFillingType('FULL_TANK')}
-                  >
-                    <Text style={[s.segmentText, fillingType === 'FULL_TANK' && s.segmentTextActive]}>Full Tank</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[s.segmentBtn, fillingType === 'PARTIAL' && s.segmentBtnActive]}
-                    onPress={() => setFillingType('PARTIAL')}
-                  >
-                    <Text style={[s.segmentText, fillingType === 'PARTIAL' && s.segmentTextActive]}>Partial Fill</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* Upload Action Tiles */}
-              <Text style={s.inputLabel}>Add Photos / Files:</Text>
-              <View style={s.uploadTileRow}>
-                <TouchableOpacity style={s.uploadTile} onPress={pickCameraPhoto}>
-                  <Ionicons name="camera" size={24} color="#1A56DB" />
-                  <Text style={s.uploadTileText}>Camera</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity style={s.uploadTile} onPress={pickGalleryPhotos}>
-                  <Ionicons name="images" size={24} color="#1A56DB" />
-                  <Text style={s.uploadTileText}>Gallery (Multi)</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity style={s.uploadTile} onPress={pickDocumentFiles}>
-                  <Ionicons name="document-attach" size={24} color="#1A56DB" />
-                  <Text style={s.uploadTileText}>PDF / Files</Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* Selected Files Preview */}
-              {uploadFiles.length > 0 && (
-                <View style={s.filesPreviewBox}>
-                  <Text style={s.filesPreviewTitle}>{uploadFiles.length} file(s) selected:</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    {uploadFiles.map((file, idx) => (
-                      <View key={idx} style={s.fileThumbBox}>
-                        <Image source={{ uri: file.uri }} style={s.fileThumbImg} />
-                        <TouchableOpacity
-                          style={s.fileRemoveBtn}
-                          onPress={() => setUploadFiles((prev) => prev.filter((_, i) => i !== idx))}
-                        >
-                          <Ionicons name="close" size={14} color="#FFFFFF" />
-                        </TouchableOpacity>
-                      </View>
-                    ))}
-                  </ScrollView>
-                </View>
-              )}
-
-              {uploadError ? <Text style={s.errorText}>{uploadError}</Text> : null}
-              {uploadSuccess ? <Text style={s.successText}>{uploadSuccess}</Text> : null}
-
-              {/* Submit Button */}
-              <TouchableOpacity
-                style={[s.primarySubmitBtn, uploading && { opacity: 0.7 }]}
-                disabled={uploading}
-                onPress={submitManagerBillUpload}
-              >
-                {uploading ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={s.primarySubmitText}>
-                    Upload {uploadFiles.length ? `(${uploadFiles.length})` : ''}
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* 10. Enter by Hand Modal */}
-      <Modal visible={manualFuelModal} transparent animationType="slide" statusBarTranslucent>
-        <View style={s.bottomSheetOverlay}>
-          <View style={[s.actionModalCard, { maxHeight: '90%', paddingBottom: Math.max(insets.bottom, 24) }]}>
-            <View style={s.modalHeaderRow}>
-              <View>
-                <Text style={s.modalHeading}>Enter Fuel Log by Hand</Text>
-                <Text style={s.modalSub}>Record diesel or DEF fill details manually</Text>
-              </View>
-              <TouchableOpacity onPress={() => !manualSubmitting && setManualFuelModal(false)} hitSlop={8}>
-                <Ionicons name="close" size={22} color="#64748B" />
-              </TouchableOpacity>
+                );
+              })}
             </View>
 
-            <ScrollView contentContainerStyle={{ gap: 12, paddingVertical: 8 }}>
-              {/* Select Vehicle */}
-              <SearchableTruckPicker
-                vehicles={vehicles}
-                selectedId={manualForm.vehicleId}
-                onSelect={(id) => setManualForm((p) => ({ ...p, vehicleId: id }))}
-                label="Select Vehicle *"
-                placeholder="Choose vehicle *"
-              />
-
-              {/* Fuel Type & Filling Type */}
-              <View style={s.formRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.inputLabel}>Fuel Type</Text>
-                  <View style={s.segmentedRow}>
-                    <TouchableOpacity
-                      style={[s.segmentBtn, manualForm.fuelType === 'DIESEL' && s.segmentBtnActive]}
-                      onPress={() => setManualForm((p) => ({ ...p, fuelType: 'DIESEL' }))}
-                    >
-                      <Text style={[s.segmentText, manualForm.fuelType === 'DIESEL' && s.segmentTextActive]}>Diesel</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[s.segmentBtn, manualForm.fuelType === 'ADBLUE' && s.segmentBtnActive]}
-                      onPress={() => setManualForm((p) => ({ ...p, fuelType: 'ADBLUE' }))}
-                    >
-                      <Text style={[s.segmentText, manualForm.fuelType === 'ADBLUE' && s.segmentTextActive]}>DEF</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <Text style={s.inputLabel}>Tank Status</Text>
-                  <View style={s.segmentedRow}>
-                    <TouchableOpacity
-                      style={[s.segmentBtn, manualForm.fillingType === 'FULL_TANK' && s.segmentBtnActive]}
-                      onPress={() => setManualForm((p) => ({ ...p, fillingType: 'FULL_TANK' }))}
-                    >
-                      <Text style={[s.segmentText, manualForm.fillingType === 'FULL_TANK' && s.segmentTextActive]}>Full</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[s.segmentBtn, manualForm.fillingType === 'PARTIAL' && s.segmentBtnActive]}
-                      onPress={() => setManualForm((p) => ({ ...p, fillingType: 'PARTIAL' }))}
-                    >
-                      <Text style={[s.segmentText, manualForm.fillingType === 'PARTIAL' && s.segmentTextActive]}>Part</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              </View>
-
-              {/* Volume & Cost */}
-              <View style={s.formRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.inputLabel}>Litres Filled *</Text>
-                  <TextInput
-                    style={s.formInput}
-                    placeholder="e.g. 150.0"
-                    placeholderTextColor="#94A3B8"
-                    keyboardType="numeric"
-                    value={manualForm.litres}
-                    onChangeText={(val) => setManualForm((p) => ({ ...p, litres: val }))}
-                  />
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <Text style={s.inputLabel}>Rate / Litre (₹)</Text>
-                  <TextInput
-                    style={s.formInput}
-                    placeholder="e.g. 91.50"
-                    placeholderTextColor="#94A3B8"
-                    keyboardType="numeric"
-                    value={manualForm.rate}
-                    onChangeText={(val) => setManualForm((p) => ({ ...p, rate: val }))}
-                  />
-                </View>
-              </View>
-
-              {/* Total Amount & Odometer */}
-              <View style={s.formRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.inputLabel}>Total Cost (₹)</Text>
-                  <TextInput
-                    style={s.formInput}
-                    placeholder="e.g. 13725"
-                    placeholderTextColor="#94A3B8"
-                    keyboardType="numeric"
-                    value={manualForm.amountInr}
-                    onChangeText={(val) => setManualForm((p) => ({ ...p, amountInr: val }))}
-                  />
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <Text style={s.inputLabel}>Odometer (km)</Text>
-                  <TextInput
-                    style={s.formInput}
-                    placeholder="e.g. 154200"
-                    placeholderTextColor="#94A3B8"
-                    keyboardType="numeric"
-                    value={manualForm.odometerReading}
-                    onChangeText={(val) => setManualForm((p) => ({ ...p, odometerReading: val }))}
-                  />
-                </View>
-              </View>
-
-              {/* Station Name */}
-              <View>
-                <Text style={s.inputLabel}>Petrol Pump / Station Name</Text>
-                <TextInput
-                  style={s.formInput}
-                  placeholder="e.g. Indian Oil, Asansol Highway"
-                  placeholderTextColor="#94A3B8"
-                  value={manualForm.stationName}
-                  onChangeText={(val) => setManualForm((p) => ({ ...p, stationName: val }))}
+            {entryMode === 'photo' ? (
+              <ScrollView key="photo" keyboardShouldPersistTaps="handled" contentContainerStyle={s.entryForm}>
+                <Text style={s.entryHint}>Take a photo or choose an existing fuel bill.</Text>
+                {/* Vehicle Picker */}
+                <SearchableTruckPicker
+                  vehicles={vehicles}
+                  selectedId={selectedTruckId}
+                  onSelect={setSelectedTruckId}
+                  label="Truck (optional)"
+                  placeholder="Choose a truck"
+                  disabled={entryBusy}
+                  optional
                 />
-              </View>
 
-              {manualError ? <Text style={s.errorText}>{manualError}</Text> : null}
-              {manualSuccess ? <Text style={s.successText}>{manualSuccess}</Text> : null}
+                {/* Fuel Type */}
+                <View>
+                  <Text style={s.inputLabel}>Fuel Type:</Text>
+                  <View style={s.segmentedRow}>
+                    <TouchableOpacity
+                      style={[s.segmentBtn, fuelType === 'DIESEL' && s.segmentBtnActive]}
+                      onPress={() => setFuelType('DIESEL')}
+                    >
+                      <Text style={[s.segmentText, fuelType === 'DIESEL' && s.segmentTextActive]}>Diesel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[s.segmentBtn, fuelType === 'ADBLUE' && s.segmentBtnActive]}
+                      onPress={() => setFuelType('ADBLUE')}
+                    >
+                      <Text style={[s.segmentText, fuelType === 'ADBLUE' && s.segmentTextActive]}>DEF (AdBlue)</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
 
-              {/* Submit Button */}
-              <TouchableOpacity
-                style={[s.primarySubmitBtn, manualSubmitting && { opacity: 0.7 }]}
-                disabled={manualSubmitting}
-                onPress={submitManualFuelLog}
-              >
-                {manualSubmitting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={s.primarySubmitText}>Save Fuel Entry</Text>
+                {/* Tank Status */}
+                <View>
+                  <Text style={s.inputLabel}>Tank Status:</Text>
+                  <View style={s.segmentedRow}>
+                    <TouchableOpacity
+                      style={[s.segmentBtn, fillingType === 'FULL_TANK' && s.segmentBtnActive]}
+                      onPress={() => setFillingType('FULL_TANK')}
+                    >
+                      <Text style={[s.segmentText, fillingType === 'FULL_TANK' && s.segmentTextActive]}>Full Tank</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[s.segmentBtn, fillingType === 'PARTIAL' && s.segmentBtnActive]}
+                      onPress={() => setFillingType('PARTIAL')}
+                    >
+                      <Text style={[s.segmentText, fillingType === 'PARTIAL' && s.segmentTextActive]}>Partial Fill</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                {/* Upload Action Tiles */}
+                <Text style={s.inputLabel}>Add Photos / Files:</Text>
+                <View style={s.uploadTileRow}>
+                  <TouchableOpacity style={s.uploadTile} onPress={pickCameraPhoto}>
+                    <Ionicons name="camera" size={24} color="#1A56DB" />
+                    <Text style={s.uploadTileText}>Camera</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity style={s.uploadTile} onPress={pickGalleryPhotos}>
+                    <Ionicons name="images" size={24} color="#1A56DB" />
+                    <Text style={s.uploadTileText}>Gallery (Multi)</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity style={s.uploadTile} onPress={pickDocumentFiles}>
+                    <Ionicons name="document-attach" size={24} color="#1A56DB" />
+                    <Text style={s.uploadTileText}>PDF / Files</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Selected Files Preview */}
+                {uploadFiles.length > 0 && (
+                  <View style={s.filesPreviewBox}>
+                    <Text style={s.filesPreviewTitle}>{uploadFiles.length} file(s) selected:</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                      {uploadFiles.map((file, idx) => (
+                        <View key={idx} style={s.fileThumbBox}>
+                          <Image source={{ uri: file.uri }} style={s.fileThumbImg} />
+                          <TouchableOpacity
+                            style={s.fileRemoveBtn}
+                            onPress={() => setUploadFiles((prev) => prev.filter((_, i) => i !== idx))}
+                          >
+                            <Ionicons name="close" size={14} color="#FFFFFF" />
+                          </TouchableOpacity>
+                        </View>
+                      ))}
+                    </ScrollView>
+                  </View>
                 )}
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
 
-      {/* 11. Bulk WhatsApp Chat Modal */}
-      <Modal visible={whatsappChatModal} transparent animationType="slide" statusBarTranslucent>
-        <View style={s.bottomSheetOverlay}>
-          <View style={[s.actionModalCard, { paddingBottom: Math.max(insets.bottom, 24) }]}>
-            <View style={s.modalHeaderRow}>
-              <View>
-                <Text style={s.modalHeading}>Bulk Upload (WhatsApp Chat)</Text>
-                <Text style={s.modalSub}>Import driver fuel slips & odometer photos from chat export</Text>
-              </View>
-              <TouchableOpacity onPress={() => !chatUploading && setWhatsappChatModal(false)} hitSlop={8}>
-                <Ionicons name="close" size={22} color="#64748B" />
-              </TouchableOpacity>
-            </View>
+                {uploadError ? <Text style={s.errorText}>{uploadError}</Text> : null}
 
-            <View style={s.chatInstructionsBox}>
-              <Ionicons name="information-circle-outline" size={20} color="#1A56DB" />
-              <Text style={s.chatInstructionsText}>
-                Export your WhatsApp driver group or individual chat as a <Text style={{ fontWeight: 'bold' }}>.ZIP (Include Media)</Text> to automatically extract all fuel receipts and odometer pictures.
-              </Text>
-            </View>
+                {/* Submit Button */}
+                <TouchableOpacity
+                  style={[s.primarySubmitBtn, uploading && { opacity: 0.7 }]}
+                  disabled={uploading}
+                  onPress={submitManagerBillUpload}
+                >
+                  {uploading ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={s.primarySubmitText}>
+                      Upload {uploadFiles.length ? `(${uploadFiles.length})` : ''}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </ScrollView>
+            ) : (
+              <ScrollView key="manual" keyboardShouldPersistTaps="handled" contentContainerStyle={s.entryForm}>
+                <Text style={s.entryHint}>Enter the details from your fuel record.</Text>
+                {/* Select Vehicle */}
+                <SearchableTruckPicker
+                  vehicles={vehicles}
+                  selectedId={manualForm.vehicleId}
+                  onSelect={(id) => setManualForm((p) => ({ ...p, vehicleId: id }))}
+                  label="Truck *"
+                  placeholder="Choose a truck"
+                  disabled={entryBusy}
+                />
 
-            <TouchableOpacity style={s.zipPickerBtn} onPress={pickZipFile}>
-              <Ionicons name="archive-outline" size={32} color="#1A56DB" />
-              <Text style={s.zipPickerTitle}>
-                {chatZipFile ? chatZipFile.name : 'Tap to select .ZIP Chat Export'}
-              </Text>
-              {chatZipFile?.size ? (
-                <Text style={s.zipPickerSize}>
-                  {(chatZipFile.size / (1024 * 1024)).toFixed(2)} MB
-                </Text>
-              ) : null}
-            </TouchableOpacity>
+                <View>
+                  <SearchablePicker
+                    options={driverOptions || []}
+                    selectedId={manualForm.driverId}
+                    onSelect={(id) => setManualForm((form) => ({ ...form, driverId: id }))}
+                    label="Driver *"
+                    placeholder="Choose a driver"
+                    searchPlaceholder="Search drivers"
+                    clearSearchLabel="Clear driver search"
+                    emptyLabel={driverOptions ? 'No matching drivers' : driverLoadError ? 'Unable to load drivers' : 'Loading drivers…'}
+                    icon="person-outline"
+                    getLabel={driverName}
+                    disabled={entryBusy}
+                  />
+                  {driverLoadError && (
+                    <TouchableOpacity accessibilityRole="button" onPress={() => setDriverRequest((request) => request + 1)}>
+                      <Text style={s.todayRetry}>Retry loading drivers</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
 
-            {chatUploading && (
-              <View style={s.chatProgressBox}>
-                <ActivityIndicator size="small" color="#1A56DB" />
-                <Text style={s.chatProgressText}>{chatJobStatus || 'Processing archive…'}</Text>
-                {chatUploadPercent > 0 && chatUploadPercent < 100 && (
-                  <Text style={s.chatProgressPct}>{chatUploadPercent}%</Text>
-                )}
-              </View>
+                {/* Fuel Type & Filling Type */}
+                <View style={s.formRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.inputLabel}>Fuel Type</Text>
+                    <View style={s.segmentedRow}>
+                      <TouchableOpacity
+                        style={[s.segmentBtn, manualForm.fuelType === 'DIESEL' && s.segmentBtnActive]}
+                        onPress={() => setManualForm((p) => ({ ...p, fuelType: 'DIESEL' }))}
+                      >
+                        <Text style={[s.segmentText, manualForm.fuelType === 'DIESEL' && s.segmentTextActive]}>Diesel</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[s.segmentBtn, manualForm.fuelType === 'ADBLUE' && s.segmentBtnActive]}
+                        onPress={() => setManualForm((p) => ({ ...p, fuelType: 'ADBLUE' }))}
+                      >
+                        <Text style={[s.segmentText, manualForm.fuelType === 'ADBLUE' && s.segmentTextActive]}>DEF</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.inputLabel}>Tank Status</Text>
+                    <View style={s.segmentedRow}>
+                      <TouchableOpacity
+                        style={[s.segmentBtn, manualForm.fillingType === 'FULL_TANK' && s.segmentBtnActive]}
+                        onPress={() => setManualForm((p) => ({ ...p, fillingType: 'FULL_TANK' }))}
+                      >
+                        <Text style={[s.segmentText, manualForm.fillingType === 'FULL_TANK' && s.segmentTextActive]}>Full</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[s.segmentBtn, manualForm.fillingType === 'PARTIAL' && s.segmentBtnActive]}
+                        onPress={() => setManualForm((p) => ({ ...p, fillingType: 'PARTIAL' }))}
+                      >
+                        <Text style={[s.segmentText, manualForm.fillingType === 'PARTIAL' && s.segmentTextActive]}>Part</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </View>
+
+                {/* Volume & Cost */}
+                <View style={s.formRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.inputLabel}>Litres Filled *</Text>
+                    <TextInput
+                      style={s.formInput}
+                      placeholder="e.g. 150.0"
+                      placeholderTextColor="#94A3B8"
+                      keyboardType="numeric"
+                      value={manualForm.litres}
+                      onChangeText={(val) => setManualForm((p) => ({ ...p, litres: val }))}
+                    />
+                  </View>
+
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.inputLabel}>Rate / Litre (₹)</Text>
+                    <TextInput
+                      style={s.formInput}
+                      placeholder={manualForm.amountInr ? 'From total cost' : 'e.g. 91.50'}
+                      placeholderTextColor="#94A3B8"
+                      keyboardType="numeric"
+                      value={manualForm.amountInr ? '' : manualForm.rate}
+                      editable={!manualForm.amountInr && !entryBusy}
+                      onChangeText={(val) => setManualForm((p) => ({ ...p, rate: val }))}
+                    />
+                  </View>
+                </View>
+
+                {/* Total Amount & Odometer */}
+                <View style={s.formRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.inputLabel}>Total Cost (₹)</Text>
+                    <TextInput
+                      style={s.formInput}
+                      placeholder="e.g. 13725"
+                      placeholderTextColor="#94A3B8"
+                      keyboardType="numeric"
+                      value={manualForm.amountInr}
+                      onChangeText={(val) => setManualForm((p) => ({ ...p, amountInr: val }))}
+                    />
+                  </View>
+
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.inputLabel}>Odometer (km)</Text>
+                    <TextInput
+                      style={s.formInput}
+                      placeholder="e.g. 154200"
+                      placeholderTextColor="#94A3B8"
+                      keyboardType="numeric"
+                      value={manualForm.odometerReading}
+                      onChangeText={(val) => setManualForm((p) => ({ ...p, odometerReading: val }))}
+                    />
+                  </View>
+                </View>
+
+                {/* Station Name */}
+                <View>
+                  <Text style={s.inputLabel}>Petrol Pump / Station Name</Text>
+                  <TextInput
+                    style={s.formInput}
+                    placeholder="e.g. Indian Oil, Asansol Highway"
+                    placeholderTextColor="#94A3B8"
+                    value={manualForm.stationName}
+                    onChangeText={(val) => setManualForm((p) => ({ ...p, stationName: val }))}
+                  />
+                </View>
+
+                <DateField
+                  label="Refill date and time"
+                  value={manualForm.refuelTime}
+                  onChange={(refuelTime) => setManualForm((form) => ({ ...form, refuelTime }))}
+                  disabled={entryBusy}
+                />
+
+                {manualError ? <Text style={s.errorText}>{manualError}</Text> : null}
+
+                {/* Submit Button */}
+                <TouchableOpacity
+                  style={[s.primarySubmitBtn, manualSubmitting && { opacity: 0.7 }]}
+                  disabled={manualSubmitting}
+                  onPress={submitManualFuelLog}
+                >
+                  {manualSubmitting ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={s.primarySubmitText}>Save Fuel Entry</Text>
+                  )}
+                </TouchableOpacity>
+              </ScrollView>
             )}
-
-            <View style={s.modalBtnRow}>
-              <TouchableOpacity
-                style={[s.mBtn, s.mBtnCancel]}
-                disabled={chatUploading}
-                onPress={() => setWhatsappChatModal(false)}
-              >
-                <Text style={s.mBtnCancelText}>Cancel</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[s.mBtn, s.mBtnConfirm, (!chatZipFile || chatUploading) && { opacity: 0.6 }]}
-                disabled={!chatZipFile || chatUploading}
-                onPress={submitWhatsappChatUpload}
-              >
-                <Text style={s.mBtnConfirmText}>Start Import</Text>
-              </TouchableOpacity>
-            </View>
           </View>
         </View>
       </Modal>
@@ -1649,82 +1336,13 @@ const s = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8FAFC',
   },
-  headerRefreshBtn: {
-    padding: 6,
-    borderRadius: 8,
-    backgroundColor: '#EFF6FF',
-  },
   scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
-    gap: 14,
-  },
-
-  // KPI Grid
-  kpiGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  kpiCard: {
-    flex: 1,
-    minWidth: (SCREEN_WIDTH - 42) / 2,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 12,
-    padding: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    shadowColor: '#000000',
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 1,
-  },
-  kpiIconWrapBlue: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  kpiIconWrapGreen: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#ECFDF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  kpiIconWrapEmerald: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#F0FDF4',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  kpiIconWrapAmber: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#FFFBEB',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  kpiLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#64748B',
-    textTransform: 'uppercase',
-  },
-  kpiValue: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0F172A',
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 780,
+    padding: 14,
+    paddingBottom: 36,
+    gap: 12,
   },
 
   // Search
@@ -1733,117 +1351,195 @@ const s = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 10,
+    borderColor: '#DCE4F1',
+    borderRadius: 12,
     paddingHorizontal: 12,
-    height: 44,
+    minHeight: 48,
     gap: 8,
-  },
-  searchIcon: {
-    marginRight: 2,
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontSize: 14,
     color: '#0F172A',
     paddingVertical: 0,
   },
 
-  // Filters
-  filterRow: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingVertical: 2,
-  },
-  filterChip: {
+  addBillButton: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#1E4FBF',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    minHeight: 38,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    gap: 4,
   },
-  filterChipActive: {
-    backgroundColor: '#1A56DB',
-    borderColor: '#1A56DB',
-  },
-  filterChipActiveGreen: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#059669',
-  },
-  filterChipActiveAmber: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#D97706',
-  },
-  filterChipActiveBlue: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#2563EB',
-  },
-  filterChipActiveOrange: {
-    backgroundColor: '#FFF7ED',
-    borderColor: '#EA580C',
-  },
-  filterChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  filterChipTextActive: {
+  addBillText: {
+    fontSize: 14,
+    fontWeight: '700',
     color: '#FFFFFF',
   },
-  filterChipTextGreen: {
-    color: '#059669',
+  fuelFilters: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  fuelFilter: {
+    flex: 1,
+    minWidth: 0,
+  },
+  fuelFilterTrigger: {
+    minHeight: 44,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#DCE4F1',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    backgroundColor: '#FFFFFF',
+  },
+  fuelFilterActive: {
+    backgroundColor: '#EAF1FF',
+    borderColor: '#AFC5F1',
+  },
+  fuelFilterValue: {
+    color: '#24479C',
+    fontSize: 13,
+    lineHeight: 17,
     fontWeight: '700',
   },
-  filterChipTextAmber: {
-    color: '#D97706',
+  todayCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+    padding: 12,
+    backgroundColor: '#EDF3FF',
+    borderColor: '#D2E0FA',
+    borderWidth: 1,
+    borderRadius: 14,
+  },
+  todayIcon: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#DBE8FE',
+    borderRadius: 11,
+  },
+  todayCopy: {
+    flex: 1,
+    minWidth: 138,
+    gap: 2,
+  },
+  todayLabel: {
+    color: '#425D89',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  todayAmount: {
+    fontSize: 23,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    color: '#17233B',
+  },
+  todayVolume: {
+    alignItems: 'flex-end',
+    gap: 3,
+    marginLeft: 'auto',
+  },
+  todayVolumeValue: {
+    fontSize: 13,
     fontWeight: '700',
+    color: '#17233B',
   },
-  filterChipTextBlue: {
-    color: '#2563EB',
+  todayRetry: {
+    fontSize: 13,
     fontWeight: '700',
+    color: '#24479C',
+    paddingVertical: 4,
   },
-  filterChipTextOrange: {
-    color: '#EA580C',
-    fontWeight: '700',
+  todayLoader: {
+    alignSelf: 'flex-start',
+    marginTop: 3,
   },
-  chipDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-
-  // Sub Filter
-  subFilterRow: {
+  entryNotice: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: '#E9F0FE',
   },
-  subFilterLabel: {
+  entryNoticeText: {
+    flex: 1,
+    color: '#244379',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  historyHeading: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  historyTitle: {
+    flexShrink: 1,
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#17233B',
+  },
+  adBlueLink: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  adBlueLinkText: {
+    fontWeight: '700',
+    color: '#24479C',
     fontSize: 12,
-    fontWeight: '600',
-    color: '#64748B',
   },
-  subChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: '#F1F5F9',
+  entryTabs: {
+    flexDirection: 'row',
+    padding: 3,
+    gap: 4,
+    borderRadius: 12,
+    backgroundColor: '#F0F4FC',
   },
-  subChipActive: {
-    backgroundColor: '#0F172A',
+  entryTab: {
+    flex: 1,
+    minHeight: 43,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    borderRadius: 9,
   },
-  subChipText: {
-    fontSize: 11,
-    fontWeight: '600',
+  entryTabActive: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#C6D7F4',
+  },
+  entryTabText: {
+    flexShrink: 1,
+    fontSize: 12,
+    fontWeight: '700',
     color: '#475569',
   },
-  subChipTextActive: {
-    color: '#FFFFFF',
+  entryTabTextActive: {
+    color: '#24479C',
+  },
+  entryForm: {
+    gap: 12,
+    paddingVertical: 8,
+  },
+  entryHint: {
+    fontSize: 13,
+    color: '#475569',
   },
 
   // Cards
@@ -2286,64 +1982,6 @@ const s = StyleSheet.create({
     height: '90%',
   },
 
-  // Action Row
-  actionRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginBottom: 4,
-  },
-  actionBtn: {
-    flex: 1,
-    minWidth: '46%',
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-  },
-  primaryActionBtn: {
-    backgroundColor: '#1A56DB',
-    minWidth: '100%',
-    minHeight: 46,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-  },
-  primaryActionText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13.5,
-    flexShrink: 1,
-    textAlign: 'center',
-  },
-  handActionBtn: {
-    backgroundColor: '#F0FDFA',
-    borderWidth: 1,
-    borderColor: '#99F6E4',
-  },
-  handActionText: {
-    color: '#0D9488',
-    fontWeight: '700',
-    fontSize: 12.5,
-    flexShrink: 1,
-    textAlign: 'center',
-  },
-  secondaryActionBtn: {
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-  },
-  secondaryActionText: {
-    color: '#1A56DB',
-    fontWeight: '700',
-    fontSize: 12.5,
-    flexShrink: 1,
-    textAlign: 'center',
-  },
-
   // Action Modals & Bottom Sheets
   actionModalCard: {
     backgroundColor: '#FFFFFF',
@@ -2520,155 +2158,5 @@ const s = StyleSheet.create({
     fontSize: 12,
     color: '#16A34A',
     fontWeight: '600',
-  },
-  // WhatsApp Chat box
-  chatInstructionsBox: {
-    flexDirection: 'row',
-    backgroundColor: '#EFF6FF',
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    gap: 10,
-    alignItems: 'center',
-  },
-  chatInstructionsText: {
-    flex: 1,
-    fontSize: 12,
-    color: '#1E3A8A',
-    lineHeight: 16,
-  },
-  zipPickerBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 24,
-    borderRadius: 12,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 2,
-    borderStyle: 'dashed',
-    borderColor: '#93C5FD',
-    gap: 6,
-    marginVertical: 8,
-  },
-  zipPickerTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1A56DB',
-    textAlign: 'center',
-    paddingHorizontal: 16,
-  },
-  zipPickerSize: {
-    fontSize: 11,
-    color: '#64748B',
-  },
-  chatProgressBox: {
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 8,
-  },
-  chatProgressText: {
-    fontSize: 12,
-    color: '#1A56DB',
-    fontWeight: '600',
-  },
-  chatProgressPct: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#1A56DB',
-  },
-  modalBtnRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 8,
-  },
-  mBtn: {
-    flex: 1,
-    minHeight: 44,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mBtnCancel: {
-    backgroundColor: '#F1F5F9',
-  },
-  mBtnCancelText: {
-    color: '#475569',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  mBtnConfirm: {
-    backgroundColor: '#1A56DB',
-  },
-  mBtnConfirmText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  contextBanner: {
-    backgroundColor: '#F0FDFA',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#99F6E4',
-    gap: 12,
-  },
-  contextBannerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  contextBannerIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#CCFBF1',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  contextBannerTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F766E',
-  },
-  contextBannerSubtitle: {
-    fontSize: 12,
-    color: '#14B8A6',
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  contextBannerKpiRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  contextBannerKpiCol: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  contextBannerKpiLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#64748B',
-    marginBottom: 2,
-    letterSpacing: 0.5,
-  },
-  contextBannerKpiVal: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  contextBannerDivider: {
-    width: 1,
-    height: 24,
-    backgroundColor: '#E2E8F0',
   },
 });

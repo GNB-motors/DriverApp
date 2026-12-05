@@ -134,8 +134,9 @@ const crewDetail = {
     { driverId: "driver-1", name: "Asha Driver", role: "DRIVER", status: "ACTIVE" },
     { driverId: "driver-2", name: "Bala Driver", role: "DRIVER", status: "INACTIVE" },
   ],
+  people: [{ driverId: "driver-3", name: "Chitra Driver" }],
   atWheel: {
-    window: { from: null, to: null },
+    window: { from: "2026-11-13T04:00:00.000Z", to: "2026-11-20T04:00:00.000Z" },
     current: [],
     intervals: [
       { driverId: "driver-1", start: "2026-11-20T04:00:00.000Z", end: null, status: "AGREED", evidence: [] },
@@ -278,6 +279,9 @@ const fleetCrew = await api.crewVehicle("truck", "branch-b");
 assert.equal(calls.at(-1).url, "/app/v2/crew/truck");
 assert.equal(calls.at(-1).headers["X-Branch-Id"], "branch-b");
 assert.equal(fleetCrew.vehicle._id, "truck");
+assert.deepEqual(fleetCrew.people, [{ _id: "driver-3", name: "Chitra Driver" }]);
+assert.equal(fleetCrew.members.some((member) => member._id === "driver-3"), false);
+assert.deepEqual(fleetCrew.window, crewDetail.atWheel.window);
 // A draft saved before this fix still carries fields the strict action schema
 // rejects; only the contract's fields are sent.
 const crewBody = {

@@ -7,6 +7,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { AppText, Button, Card, TextField, colors, radius, spacing } from '../../../components/ui';
 import DriverScreenShell from '../../../telematics/components/DriverScreenShell';
 import Select from '../../../components/ui/SelectField';
+import SearchableTruckPicker from '../../../telematics/components/SearchableTruckPicker';
 import AttachmentPicker from '../../../telematics/workflows/AttachmentPicker';
 import DateField from '../../../telematics/workflows/DateField';
 import { createTelematicsApi, recordId } from '../../../telematics/services/telematicsApi';
@@ -225,11 +226,12 @@ export default function FuelLogFormScreen({ navigation, route }) {
             )}
 
             <Card style={s.sectionCard}>
-              <Choice
+              <SearchableTruckPicker
                 label="Vehicle"
-                value={vehicleId}
-                options={vehicles.map((row) => [row.id, row.registrationNumber])}
-                onChange={(id) => {
+                vehicles={vehicles}
+                selectedId={vehicleId}
+                onSelect={(id) => {
+                  if (id === vehicleId) return;
                   setVehicleId(id);
                   change('odometerReading', '');
                 }}

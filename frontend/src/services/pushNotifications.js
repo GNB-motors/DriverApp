@@ -28,6 +28,12 @@ export function setupAndroidChannel() {
     vibrationPattern: [0, 250, 250, 250],
     lightColor: '#EF4444',
   }).catch(() => {});
+  Notifications.setNotificationChannelAsync('parking-alarms', {
+    name: 'Parking alarms',
+    importance: Notifications.AndroidImportance.MAX,
+    sound: 'parking_buzzer.wav',
+    vibrationPattern: [0, 400, 180, 400, 180, 400],
+  }).catch(() => {});
   // Driver "Location is off" alerts (design screen 09 B). Same id as
   // LOCATION_ALERT_CHANNEL in telematics/tracking/driverBackground.js.
   Notifications.setNotificationChannelAsync('location-alerts', {

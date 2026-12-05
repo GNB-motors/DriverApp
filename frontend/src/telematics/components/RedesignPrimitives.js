@@ -12,7 +12,14 @@ import { StatusBar } from 'expo-status-bar';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText } from '../../components/ui';
-import { R, TONE_STYLES, floatingShadow } from '../theme/redesignTheme';
+import {
+  FLOATING_TAB_ROW_HEIGHT,
+  FLOATING_TAB_TOP_PADDING,
+  R,
+  TONE_STYLES,
+  floatingShadow,
+  floatingTabBarHeight,
+} from '../theme/redesignTheme';
 
 /**
  * Brand App Top Bar (R01, R02, R04)
@@ -140,7 +147,7 @@ export function FloatingPillTabBar({ state, descriptors, navigation }) {
 
   return (
     <View pointerEvents="box-none" style={s.tabWrap}>
-      <View style={[s.tabBar, { paddingBottom: bottomPad, minHeight: 64 + bottomPad }]}>
+      <View style={[s.tabBar, { paddingBottom: bottomPad, minHeight: floatingTabBarHeight(insets.bottom) }]}>
         {state.routes.map((route, index) => {
           const { options } = descriptors[route.key];
           const focused = state.index === index;
@@ -350,7 +357,7 @@ export function BranchPickerSheet({
 }) {
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={!!visible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+    <Modal visible={!!visible} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <View style={s.sheetBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[s.sheetCard, { paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
@@ -416,7 +423,7 @@ export function DrivingSafetySheet({
   const insets = useSafeAreaInsets();
   const shortName = String(driverName || 'Driver').trim().split(/\s+/)[0] || 'Driver';
   return (
-    <Modal visible={!!visible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+    <Modal visible={!!visible} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <View style={s.sheetBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[s.sheetCard, { paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
@@ -483,7 +490,7 @@ export function RemindMeLaterSheet({
   );
 
   return (
-    <Modal visible={!!visible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+    <Modal visible={!!visible} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <View style={s.sheetBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[s.sheetCard, { paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
@@ -692,7 +699,7 @@ const s = StyleSheet.create({
     borderTopColor: R.border,
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingTop: 6,
+    paddingTop: FLOATING_TAB_TOP_PADDING,
     shadowColor: R.tabShadow,
     shadowOffset: { width: 0, height: -2 },
     shadowOpacity: 0.08,
@@ -704,14 +711,14 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 3,
-    height: 64,
+    height: FLOATING_TAB_ROW_HEIGHT,
   },
   tabItemCenter: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 3,
-    height: 64,
+    height: FLOATING_TAB_ROW_HEIGHT,
     position: 'relative',
   },
   tabIconBox: {

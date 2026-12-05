@@ -51,6 +51,7 @@
       "package": "com.gnbedge.driverapp"
     },
     "plugins": [
+      ["expo-notifications", { "sounds": ["./assets/parking_buzzer.wav"] }],
       [
         "expo-location",
         {

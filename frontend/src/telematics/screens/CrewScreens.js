@@ -22,7 +22,7 @@ import { useManagerData } from "../context/ManagerDataContext";
 import { useDriverData } from "../context/DriverDataContext";
 import useOwnerRequest from "../hooks/useOwnerRequest";
 import useOwnerWrite from "../hooks/useOwnerWrite";
-import { Screen, Choice, RequestState } from "../components/FormControls";
+import { Choice, RequestState } from "../components/FormControls";
 import { CardListSkeleton, DetailSkeleton } from "../components/SkeletonLoader";
 import { OnboardingEmptyCard } from "../components/OnboardingEmptyCard";
 
@@ -52,10 +52,19 @@ const stintLabels = {
   DISPUTED: "Phones disagree — owner review needed",
 };
 
-const time = (at) =>
-  at
-    ? `${new Date(at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST`
-    : "Still active";
+const crewDateTime = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+const time = (at) => {
+  const date = at ? new Date(at) : null;
+  return date && Number.isFinite(date.getTime()) ? `${crewDateTime.format(date)} IST` : "Time unavailable";
+};
 
 const identity = (user) => {
   if (!user) return "anon";
@@ -74,12 +83,11 @@ function confirm(message, action) {
 }
 
 function nameFor(data, id) {
+  if (id == null) return "Driver not identified";
   const person = [...(data?.members || []), ...(data?.people || [])].find(
     (row) => String(row._id) === String(id),
   );
-  return person
-    ? person.name || [person.firstName, person.lastName].filter(Boolean).join(" ")
-    : "Former crew member";
+  return person?.name || [person?.firstName, person?.lastName].filter(Boolean).join(" ") || "Driver name unavailable";
 }
 
 function getVehicleDriver(v, drivers = []) {
@@ -100,7 +108,7 @@ function getVehicleDriver(v, drivers = []) {
 // Fleet Crew Overview (Clean, professional, informative overview for Manager/Owner)
 // ----------------------------------------------------------------------------
 function FleetCrewOverview({ navigation }) {
-  const { branchId, data, loading, error, refresh } = useManagerData();
+  const { data, loading, error, refresh } = useManagerData();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("ALL"); // ALL, MOVING, ASSIGNED, UNASSIGNED, STOPPED
   const [refreshing, setRefreshing] = useState(false);
@@ -154,6 +162,53 @@ function FleetCrewOverview({ navigation }) {
         onBack={() => navigation.goBack()}
       />
 
+      {/* Filter Row: Search & Segmented Status Filters */}
+      <View style={s.searchFilterContainer}>
+        <View style={s.searchBox}>
+          <Ionicons name="search-outline" size={16} color="#64748B" style={{ marginRight: 6 }} />
+          <TextInput
+            style={s.searchInput}
+            accessibilityLabel="Search truck plate or driver"
+            placeholder="Search truck plate or driver..."
+            placeholderTextColor="#94A3B8"
+            value={search}
+            onChangeText={setSearch}
+            autoCapitalize="characters"
+          />
+          {search ? (
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch("")}>
+              <Ionicons name="close-circle" size={16} color="#94A3B8" />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        <View style={s.filterChipsRow} accessibilityLabel="Crew filters">
+          {[
+            { id: "ALL", label: 'All', count: totalCount },
+            { id: "MOVING", label: 'Moving', count: movingCount },
+            { id: "ASSIGNED", label: 'Assigned', count: assignedCount },
+            { id: "UNASSIGNED", label: 'No crew', count: unassignedCount },
+            { id: "STOPPED", label: 'Parked / idle', count: totalCount - movingCount },
+          ].map((c) => {
+            const isSel = filter === c.id;
+            return (
+              <TouchableOpacity
+                key={c.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${c.label}, ${c.count} trucks`}
+                accessibilityState={{ selected: isSel }}
+                style={[s.filterChip, isSel && s.filterChipActive]}
+                onPress={() => setFilter(c.id)}
+                activeOpacity={0.8}
+              >
+                <Text style={[s.filterChipText, isSel && s.filterChipTextActive]}>{c.label}</Text>
+                <Text style={[s.filterChipCount, isSel && s.filterChipTextActive]}>{c.count}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+
       {/* KPI Summary Cards */}
       <View style={s.kpiRow}>
         <View style={s.kpiCard}>
@@ -179,55 +234,13 @@ function FleetCrewOverview({ navigation }) {
         </View>
       </View>
 
-      {/* Filter Row: Search & Segmented Status Filters */}
-      <View style={s.searchFilterContainer}>
-        <View style={s.searchBox}>
-          <Ionicons name="search-outline" size={16} color="#64748B" style={{ marginRight: 6 }} />
-          <TextInput
-            style={s.searchInput}
-            placeholder="Search truck plate or driver..."
-            placeholderTextColor="#94A3B8"
-            value={search}
-            onChangeText={setSearch}
-            autoCapitalize="characters"
-          />
-          {search ? (
-            <TouchableOpacity onPress={() => setSearch("")}>
-              <Ionicons name="close-circle" size={16} color="#94A3B8" />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterChipsScroll}>
-          {[
-            { id: "ALL", label: `All (${totalCount})` },
-            { id: "MOVING", label: `Moving (${movingCount})` },
-            { id: "ASSIGNED", label: `Assigned (${assignedCount})` },
-            { id: "UNASSIGNED", label: `Unassigned (${unassignedCount})` },
-            { id: "STOPPED", label: `Parked/Idle (${totalCount - movingCount})` },
-          ].map((c) => {
-            const isSel = filter === c.id;
-            return (
-              <TouchableOpacity
-                key={c.id}
-                style={[s.filterChip, isSel && s.filterChipActive]}
-                onPress={() => setFilter(c.id)}
-                activeOpacity={0.8}
-              >
-                <Text style={[s.filterChipText, isSel && s.filterChipTextActive]}>{c.label}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-      </View>
-
       {/* Vehicle List */}
       <ScrollView
         contentContainerStyle={s.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#1A56DB"]} />}
       >
         {(loading || !data) && !refreshing ? (
-          <CardListSkeleton count={4} showStats statCount={2} />
+          <CardListSkeleton count={4} />
         ) : error ? (
           <View style={s.errorBox}>
             <Ionicons name="alert-circle" size={32} color="#DC2626" />
@@ -375,37 +388,67 @@ function FleetCrewOverview({ navigation }) {
   );
 }
 
-// ----------------------------------------------------------------------------
-// Summary Sub-Component (for Driver / Single Truck Card)
-// ----------------------------------------------------------------------------
-function Summary({ data }) {
+function CrewStatus({ data }) {
+  const hasDriver = Boolean(data.currentDriverId);
+  const confirmed = data.status === "DRIVING" && hasDriver;
   return (
-    <>
-      <AppText variant="h3">{data.vehicle.registrationNumber}</AppText>
-      <AppText weight="bold">
-        {labels[data.status] || "Driving unconfirmed"}
-      </AppText>
-      {data.currentDriverId && (
-        <AppText>At the wheel: {nameFor(data, data.currentDriverId)}</AppText>
-      )}
-      {data.members.map((member) => (
-        <AppText key={member._id}>
-          {nameFor(data, member._id)} ·{" "}
-          {member.accepted
-            ? "Membership accepted"
-            : "Invitation awaiting acceptance"}
-          {member.status !== "ACTIVE" ? " · Account inactive" : ""}
-        </AppText>
-      ))}
-      {!data.members.length && <AppText muted>No crew assigned.</AppText>}
+    <View style={[s.crewStatus, confirmed && s.crewStatusConfirmed]}>
+      <View style={s.crewRow}>
+        <Ionicons
+          name={hasDriver ? "speedometer-outline" : "information-circle-outline"}
+          size={19}
+          color={confirmed ? colors.success : colors.textMuted}
+        />
+        <View style={s.crewRowText}>
+          <AppText variant="small" weight="bold">
+            {hasDriver ? nameFor(data, data.currentDriverId) : labels[data.status] || labels.UNKNOWN}
+          </AppText>
+          {hasDriver && (
+            <AppText variant="caption" muted>
+              {confirmed ? "At the wheel" : labels[data.status] || labels.UNKNOWN}
+            </AppText>
+          )}
+        </View>
+      </View>
       {data.pending && (
-        <AppText>
+        <AppText variant="small" color={colors.warning}>
           {data.pending.expired
             ? "Handover expired without confirmation."
-            : `Waiting for ${nameFor(data, data.pending.targetDriverId)} until ${time(data.pending.expiresAt)}.`}
+            : `Waiting for ${nameFor(data, data.pending.targetDriverId)}${data.pending.expiresAt ? ` until ${time(data.pending.expiresAt)}` : ""}.`}
         </AppText>
       )}
-    </>
+    </View>
+  );
+}
+
+function CrewMembers({ members }) {
+  return (
+    <View style={s.crewGroup}>
+      <AppText variant="small" weight="bold">Assigned crew</AppText>
+      {members.length ? members.map((member) => (
+        <View key={member._id} style={[s.crewRow, s.crewMember]}>
+          <View style={s.memberAvatar}>
+            <Ionicons name="person-outline" size={15} color="#1A56DB" />
+          </View>
+          <View style={s.crewRowText}>
+            <AppText variant="small" weight="semibold">{member.name || "Driver name unavailable"}</AppText>
+            <AppText variant="caption" muted>
+              {member.accepted ? "Membership accepted" : "Invitation pending"}
+              {member.status && member.status !== "ACTIVE" ? " · Account inactive" : ""}
+            </AppText>
+          </View>
+        </View>
+      )) : <AppText variant="small" muted>No crew assigned.</AppText>}
+    </View>
+  );
+}
+
+function TimelineTime({ label, value }) {
+  return (
+    <View style={s.stintTimeRow}>
+      <AppText variant="caption" weight="bold" muted style={s.stintTimeLabel}>{label}</AppText>
+      <AppText variant="small" style={s.crewRowText}>{value}</AppText>
+    </View>
   );
 }
 
@@ -480,7 +523,7 @@ export function DriverCrewCard({ navigation }) {
   );
 }
 
-export function VehicleCrewCard({ navigation, vehicleId }) {
+export function VehicleCrewCard({ navigation, vehicleId, registrationNumber }) {
   const { user } = useAuth();
   const { branchId } = useManagerData();
   const service = useTelematicsApi();
@@ -496,17 +539,39 @@ export function VehicleCrewCard({ navigation, vehicleId }) {
     () => (cleanVehicleId ? service.crewVehicle(cleanVehicleId, branch) : Promise.resolve(null)),
     30000,
   );
-  if (!cleanVehicleId) return null;
+  const data = request.data;
   return (
-    <Card>
-      <AppText variant="h3">Crew & driving</AppText>
-      <RequestState request={request} />
-      {request.data && <Summary data={request.data} />}
-      <Button
-        label="Crew and driving timeline"
-        variant="secondary"
-        onPress={() => navigation.navigate("Crew & driving", { vehicleId: cleanVehicleId })}
-      />
+    <Card elevated="none" style={s.crewPreview}>
+      <View style={s.crewRow}>
+        <View style={s.crewIcon}>
+          <Ionicons name="people-outline" size={20} color="#1A56DB" />
+        </View>
+        <AppText variant="h3" style={s.crewRowText}>Crew & driving</AppText>
+      </View>
+      {cleanVehicleId ? (
+        <>
+          {request.loading && !data && <CardListSkeleton count={1} />}
+          <RequestState request={{ ...request, loading: false }} />
+          {data && (
+            <>
+              <CrewStatus data={data} />
+              <CrewMembers members={data.members} />
+            </>
+          )}
+          {!data && !request.loading && !request.error && (
+            <AppText variant="small" muted>Crew details are unavailable for this truck.</AppText>
+          )}
+          <Button
+            label="Crew and driving timeline"
+            iconRight="chevron-forward"
+            variant="secondary"
+            size="sm"
+            onPress={() => navigation.push("Crew & driving", { vehicleId: cleanVehicleId, registrationNumber })}
+          />
+        </>
+      ) : (
+        <AppText variant="small" muted>Crew details require a registered fleet truck.</AppText>
+      )}
     </Card>
   );
 }
@@ -525,11 +590,12 @@ export function FleetCrewScreen({ navigation, route }) {
     <CrewScreen
       navigation={navigation}
       vehicleId={route.params?.vehicleId}
+      registrationNumber={route.params?.registrationNumber}
       branch={branchId === "all" ? undefined : branchId}
     />
   );
 }
-function CrewScreen({ navigation, driver = false, vehicleId, branch, driverData }) {
+function CrewScreen({ navigation, driver = false, vehicleId, registrationNumber, branch, driverData }) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const service = useTelematicsApi();
@@ -544,12 +610,10 @@ function CrewScreen({ navigation, driver = false, vehicleId, branch, driverData 
   const truckId = data?.vehicle?._id;
   const write = useOwnerWrite(`${key}:${truckId || "none"}:action`);
   const [note, setNote] = useState("");
-  const [target, setTarget] = useState("");
   const [slot1, setSlot1] = useState("");
   const [slot2, setSlot2] = useState("");
   const [safe, setSafe] = useState(false);
   const [notice, setNotice] = useState("");
-  const [asking, setAsking] = useState(false);
   const roster = useOwnerRequest(
     `${key}:candidates:${truckId || "none"}:${data?.vehicle?.branchId || "none"}`,
     () =>
@@ -563,7 +627,6 @@ function CrewScreen({ navigation, driver = false, vehicleId, branch, driverData 
 
   useEffect(() => {
     setNote("");
-    setTarget("");
     setSafe(false);
     setNotice("");
   }, [key, truckId]);
@@ -894,364 +957,137 @@ function CrewScreen({ navigation, driver = false, vehicleId, branch, driverData 
     );
   }
 
-  async function askCrew() {
-    if (asking || !safe || !truckId) return;
-    setAsking(true);
-    try {
-      const result = await service.crewAsk(truckId, {});
-      setNotice(
-        result.askedCount
-          ? `Who-is-driving question queued for ${result.askedCount} crew members.`
-          : "No new question was queued. Check again when the crew is available.",
-      );
-    } catch (error) {
-      setNotice(error.message);
-    } finally {
-      setAsking(false);
-    }
-  }
-
-  const regNo = data?.vehicle?.registrationNumber || "Truck";
+  const regNo = data?.vehicle?.registrationNumber || registrationNumber;
+  const hasWindow = Boolean(data?.window?.from && data.window.to);
+  const intervals = (data?.intervals || []).slice().sort(
+    (a, b) => (Date.parse(b.startAt) || 0) - (Date.parse(a.startAt) || 0),
+  );
 
   return (
     <View style={s.container}>
-      <BackHeader
-        title={driver ? "My Crew & Driving" : `Crew — ${regNo}`}
-        subtitle="Driving status, driver roster & at-wheel handovers"
-        onBack={() => navigation.goBack()}
-      />
+      <BackHeader title="Crew & driving" subtitle={regNo || undefined} onBack={() => navigation.goBack()} />
 
-      <ScrollView contentContainerStyle={s.detailScroll}>
-        <RequestState request={request} />
+      <ScrollView contentContainerStyle={[s.detailScroll, { paddingBottom: insets.bottom + 24 }]}>
+        <RequestState request={{ ...request, loading: request.loading && !data }} />
 
         {!data && !request.loading && !request.error && (
-          <View style={s.emptyCard}>
-            <Ionicons name="people-outline" size={40} color="#94A3B8" />
-            <Text style={s.emptyTitle}>No Crew Invitation Yet</Text>
-            <Text style={s.emptySubtitle}>Ask your fleet manager or owner to assign you to a crew.</Text>
-          </View>
+          <Card elevated="none">
+            <AppText variant="small" muted>Crew details are unavailable for this truck.</AppText>
+          </Card>
         )}
 
         {data && (
           <>
-            {/* Top Status Card */}
-            <View style={s.detailCard}>
-              <View style={s.detailCardHeader}>
-                <View style={s.plateBadge}>
-                  <View style={s.plateIndPill}>
-                    <Text style={s.plateIndText}>IND</Text>
-                  </View>
-                  <Text style={s.plateNumberText}>{regNo}</Text>
-                </View>
+            <CrewStatus data={data} />
 
-                <View
-                  style={[
-                    s.statusPill,
-                    data.status === "DRIVING"
-                      ? s.statusPillMoving
-                      : data.status === "PENDING"
-                      ? s.statusPillIdle
-                      : s.statusPillStopped,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      s.statusPillText,
-                      data.status === "DRIVING"
-                        ? { color: "#166534" }
-                        : data.status === "PENDING"
-                        ? { color: "#B45309" }
-                        : { color: "#475569" },
-                    ]}
-                  >
-                    {labels[data.status] || "Driving unconfirmed"}
-                  </Text>
+            <Card elevated="none" style={s.crewPreview}>
+              <View style={s.crewRow}>
+                <View style={s.crewIcon}>
+                  <Ionicons name="time-outline" size={20} color="#1A56DB" />
                 </View>
+                <AppText variant="h3" style={s.crewRowText}>Driving timeline</AppText>
               </View>
-
-              {/* At the Wheel banner */}
-              {data.currentDriverId ? (
-                <View style={s.atWheelBanner}>
-                  <Ionicons name="speedometer" size={16} color="#16A34A" />
-                  <Text style={s.atWheelBannerText}>
-                    At the wheel:{" "}
-                    <Text style={{ fontWeight: "800", color: "#0F172A" }}>
-                      {nameFor(data, data.currentDriverId)}
-                    </Text>
-                  </Text>
-                </View>
-              ) : (
-                <View style={[s.atWheelBanner, { backgroundColor: "#FEF3C7" }]}>
-                  <Ionicons name="alert-circle-outline" size={16} color="#D97706" />
-                  <Text style={[s.atWheelBannerText, { color: "#92400E" }]}>
-                    No confirmed driver at the wheel right now.
-                  </Text>
-                </View>
+              {hasWindow && (
+                <AppText variant="caption" muted>
+                  {time(data.window.from)} to {time(data.window.to)}
+                </AppText>
               )}
-
-              {/* Crew Members List */}
-              <View style={{ gap: 8, marginTop: 4 }}>
-                <Text style={s.subSectionTitle}>Assigned Crew Members</Text>
-                {data.members.map((m) => (
-                  <View key={m._id} style={s.memberRow}>
-                    <View style={s.memberAvatar}>
-                      <Ionicons name="person" size={15} color="#1A56DB" />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.memberName}>{nameFor(data, m._id)}</Text>
-                      <Text style={s.memberSub}>
-                        {m.accepted ? "Membership Accepted" : "Invitation Pending Acceptance"}
-                        {m.status !== "ACTIVE" ? " · Inactive Account" : ""}
-                      </Text>
-                    </View>
-                    {m.accepted ? (
-                      <Ionicons name="checkmark-circle" size={18} color="#16A34A" />
-                    ) : (
-                      <Ionicons name="time" size={18} color="#D97706" />
-                    )}
+              {intervals.length === 0 && (
+                <AppText variant="small" muted>
+                  {hasWindow ? "No driving intervals recorded in this period." : "No driving intervals recorded."}
+                </AppText>
+              )}
+              {intervals.map((row) => (
+                <View key={row._id} style={s.stintCard}>
+                  <AppText variant="body" weight="bold">{nameFor(data, row.driverId)}</AppText>
+                  <AppText variant="caption" color={colors.primary}>
+                    {stintLabels[row.status] || "Unconfirmed"}
+                  </AppText>
+                  <View style={s.stintTimes}>
+                    <TimelineTime label="Start" value={time(row.startAt)} />
+                    <TimelineTime
+                      label="End"
+                      value={row.endAt ? time(row.endAt) : "Open interval"}
+                    />
                   </View>
-                ))}
-                {!data.members.length && (
-                  <Text style={s.emptyNoticeText}>No crew members assigned to this truck yet.</Text>
-                )}
-              </View>
-            </View>
+                </View>
+              ))}
+            </Card>
 
-            {notice ? (
+            <Card elevated="none">
+              <CrewMembers members={data.members} />
+            </Card>
+
+            {notice && (
               <View style={s.noticeBanner}>
-                <Ionicons name="checkmark-circle" size={16} color="#166534" />
-                <Text style={s.noticeBannerText}>{notice}</Text>
+                <AppText variant="small" accessibilityLiveRegion="polite" style={s.crewRowText}>{notice}</AppText>
               </View>
-            ) : null}
-
-            {driver && (
-              <>
-                <Button
-                  label="Ask both phones: who is driving?"
-                  variant="secondary"
-                  disabled={locked || !safe || asking}
-                  loading={asking}
-                  onPress={askCrew}
-                />
-                <Button
-                  label="Answer office questions"
-                  variant="secondary"
-                  onPress={() => navigation.navigate("Driver questions")}
-                />
-              </>
             )}
 
-            {/* Driver Actions (Safe Stopped checkbox & Controls) */}
-            {driver && (
-              <Pressable
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: safe }}
-                onPress={() => setSafe(!safe)}
-                disabled={write.busy}
-                style={s.safeCheckboxRow}
-              >
-                <Ionicons
-                  name={safe ? "checkbox" : "square-outline"}
-                  size={20}
-                  color={safe ? "#1A56DB" : "#94A3B8"}
-                />
-                <Text style={s.safeCheckboxText}>
-                  I am safely stopped and can confirm this action.
-                </Text>
-              </Pressable>
-            )}
-
-            {/* Action buttons */}
             {write.draft ? (
               <Button
                 label="Retry saved crew action"
-                disabled={!write.ready || (driver && !safe)}
+                disabled={!write.ready}
                 loading={write.busy}
                 onPress={() => act(write.draft.action)}
               />
-            ) : (
-              <>
-                {driver && member && (
-                  <>
-                    {!member.accepted ? (
-                      <Button
-                        label="Accept crew membership"
-                        disabled={locked || !safe}
-                        onPress={() => act("JOIN")}
-                      />
-                    ) : (
-                      <>
-                        {data.status === "UNKNOWN" && !pending && (
-                          <Button
-                            label="I am starting driving"
-                            disabled={locked || !safe}
-                            onPress={() => act("START")}
-                          />
-                        )}
-                        {String(data.currentDriverId) === String(user._id) && (
-                          <>
-                            <Button
-                              label="End my driving"
-                              variant="secondary"
-                              disabled={locked || !safe}
-                              onPress={() => act("STOP")}
-                            />
-                            <Choice
-                              label="Hand over driving to"
-                              value={target}
-                              onChange={setTarget}
-                              disabled={locked}
-                              options={data.members
-                                .filter(
-                                  (row) =>
-                                    row.accepted &&
-                                    row.status === "ACTIVE" &&
-                                    String(row._id) !== String(user._id),
-                                )
-                                .map((row) => [row._id, nameFor(data, row._id)])}
-                            />
-                            <Button
-                              label="Request driving handover"
-                              disabled={locked || !safe || !target}
-                              onPress={() =>
-                                act("PROPOSE", { targetDriverId: target })
-                              }
-                            />
-                          </>
-                        )}
-                        {pending && String(pending.targetDriverId) === String(user._id) && (
-                          <Card>
-                            <AppText>
-                              {nameFor(data, pending.fromDriverId)} asks you to take over driving.
-                            </AppText>
-                            <Button
-                              label="Confirm I am taking over"
-                              disabled={locked || !safe}
-                              onPress={() =>
-                                act("ACCEPT", { proposalId: pending.id })
-                              }
-                            />
-                            <TextField
-                              label="Reason if you disagree"
-                              value={note}
-                              onChangeText={setNote}
-                              maxLength={1000}
-                              editable={!locked}
-                              multiline
-                            />
-                            <Button
-                              label="Dispute handover"
-                              variant="danger"
-                              disabled={locked || !safe || !note.trim()}
-                              onPress={() =>
-                                act("REJECT", { proposalId: pending.id })
-                              }
-                            />
-                          </Card>
-                        )}
-                        {pending && String(pending.fromDriverId) === String(user._id) && (
-                          <Button
-                            label="Cancel handover request"
-                            variant="secondary"
-                            disabled={locked || !safe}
-                            onPress={() =>
-                              act("CANCEL", { proposalId: pending.id })
-                            }
-                          />
-                        )}
-                      </>
-                    )}
-                  </>
-                )}
+            ) : owner && (
+              <View style={s.detailCard}>
+                <Text style={s.cardTitle}>Assign Truck Crew</Text>
+                <RequestState request={roster} />
+                <Text style={s.cardHint}>
+                  Changing crew ends any active driving interval. New members must accept before driving can be confirmed.
+                </Text>
 
-                {/* Owner Assignment Controls */}
-                {owner && (
-                  <View style={s.detailCard}>
-                    <Text style={s.cardTitle}>Assign Truck Crew</Text>
-                    <RequestState request={roster} />
-                    <Text style={s.cardHint}>
-                      Changing crew ends any active driving interval. New members must accept before driving can be confirmed.
-                    </Text>
+                <Choice
+                  label="Crew Member 1"
+                  value={slot1}
+                  onChange={setSlot1}
+                  disabled={locked}
+                  options={candidates.map((row) => [
+                    row._id,
+                    [row.firstName, row.lastName].filter(Boolean).join(" "),
+                  ])}
+                />
 
-                    <Choice
-                      label="Crew Member 1"
-                      value={slot1}
-                      onChange={setSlot1}
-                      disabled={locked}
-                      options={candidates.map((row) => [
-                        row._id,
-                        [row.firstName, row.lastName].filter(Boolean).join(" "),
-                      ])}
-                    />
+                <Choice
+                  label="Crew Member 2 (Optional)"
+                  value={slot2}
+                  onChange={setSlot2}
+                  disabled={locked}
+                  options={(roster.data?.items || [])
+                    .filter((row) => row._id !== slot1)
+                    .map((row) => [
+                      row._id,
+                      [row.firstName, row.lastName].filter(Boolean).join(" "),
+                    ])}
+                />
 
-                    <Choice
-                      label="Crew Member 2 (Optional)"
-                      value={slot2}
-                      onChange={setSlot2}
-                      disabled={locked}
-                      options={(roster.data?.items || [])
-                        .filter((row) => row._id !== slot1)
-                        .map((row) => [
-                          row._id,
-                          [row.firstName, row.lastName].filter(Boolean).join(" "),
-                        ])}
-                    />
-
-                    <Button
-                      label={slot1 || slot2 ? "Save Crew Assignment" : "Remove Crew"}
-                      disabled={
-                        locked ||
-                        roster.loading ||
-                        !!roster.error ||
-                        (!!slot1 && slot1 === slot2)
-                      }
-                      onPress={() =>
-                        confirm(
-                          "Update this truck's crew? Current driving ends and any pending handover is cancelled.",
-                          () =>
-                            act("SET_CREW", {
-                              memberIds: [slot1, slot2].filter(Boolean),
-                            }),
-                        )
-                      }
-                    />
-                  </View>
-                )}
-              </>
+                <Button
+                  label={slot1 || slot2 ? "Save Crew Assignment" : "Remove Crew"}
+                  disabled={
+                    locked ||
+                    roster.loading ||
+                    !!roster.error ||
+                    (!!slot1 && slot1 === slot2)
+                  }
+                  onPress={() =>
+                    confirm(
+                      "Update this truck's crew? Current driving ends and any pending handover is cancelled.",
+                      () =>
+                        act("SET_CREW", {
+                          memberIds: [slot1, slot2].filter(Boolean),
+                        }),
+                    )
+                  }
+                />
+              </View>
             )}
-
-            {/* Driving Timeline */}
-            <View style={s.detailCard}>
-              <Text style={s.cardTitle}>Driving Intervals Timeline</Text>
-              {!data.intervals?.length && (
-                <Text style={s.emptyNoticeText}>No driving intervals recorded yet.</Text>
-              )}
-              {(data.intervals || []).map((row) => (
-                <View key={row._id} style={s.stintCard}>
-                  <View style={s.stintHeader}>
-                    <Text style={s.stintDriverName}>{nameFor(data, row.driverId)}</Text>
-                    <View style={s.stintTag}>
-                      <Text style={s.stintTagText}>
-                        {stintLabels[row.status] || "Unconfirmed"}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={s.stintTimeText}>
-                    {time(row.startAt)} →{" "}
-                    {row.endAt
-                      ? time(row.endAt)
-                      : String(data.currentDriverId) === String(row.driverId)
-                      ? "Active at wheel"
-                      : "Unconfirmed"}
-                  </Text>
-                </View>
-              ))}
-            </View>
           </>
         )}
 
         {write.error ? (
-          <Text style={[s.errorText, { marginHorizontal: 16 }]}>{write.error}</Text>
+          <AppText accessibilityRole="alert" variant="small" color={colors.error}>{write.error}</AppText>
         ) : null}
       </ScrollView>
     </View>
@@ -1576,16 +1412,21 @@ const s = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontSize: 12.5,
     color: "#0F172A",
   },
-  filterChipsScroll: {
+  filterChipsRow: {
     flexDirection: "row",
-    gap: 6,
+    gap: 4,
   },
   filterChip: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    justifyContent: "center",
     paddingVertical: 5,
-    paddingHorizontal: 10,
+    paddingHorizontal: 2,
     borderRadius: 6,
     backgroundColor: "#F1F5F9",
     borderWidth: 1,
@@ -1597,12 +1438,18 @@ const s = StyleSheet.create({
   },
   filterChipText: {
     fontSize: 11,
+    textAlign: "center",
     fontWeight: "600",
     color: "#64748B",
   },
   filterChipTextActive: {
     color: "#1A56DB",
     fontWeight: "700",
+  },
+  filterChipCount: {
+    fontSize: 10,
+    textAlign: "center",
+    color: "#64748B",
   },
 
   // Scroll Content
@@ -1777,8 +1624,10 @@ const s = StyleSheet.create({
   // Detail Screen Styles
   detailScroll: {
     padding: 14,
-    paddingBottom: 40,
     gap: 14,
+    width: "100%",
+    maxWidth: 680,
+    alignSelf: "center",
   },
   detailCard: {
     backgroundColor: "#FFFFFF",
@@ -1787,11 +1636,6 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E2E8F0",
     gap: 10,
-  },
-  detailCardHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
   },
   cardTitle: {
     fontSize: 14,
@@ -1803,18 +1647,25 @@ const s = StyleSheet.create({
     color: "#64748B",
     lineHeight: 16,
   },
-  subSectionTitle: {
-    fontSize: 11.5,
-    fontWeight: "700",
-    color: "#334155",
-    textTransform: "uppercase",
-  },
-  memberRow: {
+  crewPreview: { gap: 12 },
+  crewGroup: { gap: 8 },
+  crewRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    padding: 8,
-    borderRadius: 8,
+  },
+  crewRowText: { flex: 1, minWidth: 0 },
+  crewIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: "#EFF6FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  crewMember: {
+    padding: 9,
+    borderRadius: 10,
     backgroundColor: "#F8FAFC",
   },
   memberAvatar: {
@@ -1825,28 +1676,13 @@ const s = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  memberName: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: "#0F172A",
-  },
-  memberSub: {
-    fontSize: 11,
-    color: "#64748B",
-  },
-  atWheelBanner: {
-    flexDirection: "row",
-    alignItems: "center",
+  crewStatus: {
     gap: 8,
-    backgroundColor: "#DCFCE7",
-    padding: 10,
-    borderRadius: 8,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#F1F5F9",
   },
-  atWheelBannerText: {
-    fontSize: 12,
-    color: "#166534",
-    flex: 1,
-  },
+  crewStatusConfirmed: { backgroundColor: "#ECFDF5" },
   noticeBanner: {
     flexDirection: "row",
     alignItems: "center",
@@ -1855,55 +1691,21 @@ const s = StyleSheet.create({
     padding: 10,
     borderRadius: 8,
   },
-  noticeBannerText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#166534",
-  },
-  safeCheckboxRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 10,
-  },
-  safeCheckboxText: {
-    fontSize: 12.5,
-    color: "#334155",
-    fontWeight: "500",
-  },
   stintCard: {
     backgroundColor: "#F8FAFC",
-    borderRadius: 8,
-    padding: 10,
+    borderRadius: 12,
+    padding: 12,
     borderWidth: 1,
     borderColor: "#E2E8F0",
     gap: 4,
   },
-  stintHeader: {
+  stintTimes: { gap: 4, marginTop: 6 },
+  stintTimeRow: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: 8,
   },
-  stintDriverName: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: "#0F172A",
-  },
-  stintTag: {
-    backgroundColor: "#EFF6FF",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  stintTagText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: "#1A56DB",
-  },
-  stintTimeText: {
-    fontSize: 11,
-    color: "#64748B",
-  },
+  stintTimeLabel: { minWidth: 38 },
 
   // Loading & Empty
   centerBox: {
@@ -1934,11 +1736,6 @@ const s = StyleSheet.create({
     fontSize: 12,
     color: "#64748B",
     textAlign: "center",
-  },
-  emptyNoticeText: {
-    fontSize: 12,
-    color: "#94A3B8",
-    fontStyle: "italic",
   },
   errorBox: {
     padding: 24,

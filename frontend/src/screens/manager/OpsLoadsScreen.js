@@ -1,8 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import { View, ScrollView, Pressable, StyleSheet, RefreshControl } from 'react-native';
+import { View, ScrollView, StyleSheet, RefreshControl } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { AppText, Button, Card, Loading, EmptyState, colors, spacing, radius } from '../../components/ui';
+import { AppText, Button, Card, Loading, EmptyState, colors, spacing } from '../../components/ui';
+import SearchableTruckPicker from '../../telematics/components/SearchableTruckPicker';
 import ManagerShell from './ManagerShell';
 import { Pill, RouteLine, SectionHeader } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
@@ -78,22 +78,24 @@ export default function OpsLoadsScreen({ navigation }) {
       .flatMap((l) => (Array.isArray(l.tankers) ? l.tankers : []))
       .filter((t) => t?.isAvailable)
       .map((t) => ({
-        plate: t?.registrationNumber || '—',
-        meta: [
+        id: t.registrationNumber,
+        plate: t.registrationNumber,
+        subtitle: [
           t?.location,
           t?.capacity ? `${t.capacity} ${t.capacityUnit || ''}`.trim() : null,
           t?.requiresCleaning ? 'needs cleaning' : null,
         ].filter(Boolean).join(' · '),
-      }));
+      }))
+      .filter((truck) => truck.id);
   }, [boardApi]);
 
   const [picked, setPicked] = useState(null);
-  const selected = picked ?? trucks[0]?.plate;
+  const selected = trucks.find((truck) => truck.id === picked)?.id ?? trucks[0]?.id;
 
   return (
     <ManagerShell title="Loads to place" subtitle="Assign trucks to open loads" navigation={navigation} active="OpsLoads">
       <View style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
+        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={loading} onRefresh={refetch} tintColor={colors.primary} />}>
           {loading ? (
             <Loading />
@@ -122,18 +124,14 @@ export default function OpsLoadsScreen({ navigation }) {
             {!boardLoading && trucks.length === 0 ? (
               <AppText variant="caption" muted style={{ marginTop: 8 }}>No available trucks at this location.</AppText>
             ) : null}
-            {trucks.map((t) => {
-              const on = t.plate === selected;
-              return (
-                <Pressable key={t.plate} onPress={() => setPicked(t.plate)} style={[styles.truck, on && styles.truckOn]}>
-                  <View style={[styles.radio, on && styles.radioOn]}>{on ? <Ionicons name="checkmark" size={12} color={colors.white} /> : null}</View>
-                  <View style={{ flex: 1 }}>
-                    <AppText mono variant="small" weight="semibold">{t.plate}</AppText>
-                    <AppText variant="caption" mono color={on ? colors.primary : colors.textMuted}>{t.meta}</AppText>
-                  </View>
-                </Pressable>
-              );
-            })}
+            {trucks.length > 0 && (
+              <SearchableTruckPicker
+                vehicles={trucks}
+                selectedId={selected}
+                onSelect={setPicked}
+                searchPlaceholder="Search truck number or location"
+              />
+            )}
           </Card>
 
           {secondary ? (
@@ -170,10 +168,6 @@ const styles = StyleSheet.create({
   facts: { flexDirection: 'row', gap: 10, marginTop: 12 },
   fact: { flex: 1, gap: 3 },
   divider: { height: 1, backgroundColor: colors.border, marginVertical: 12 },
-  truck: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: radius.md, marginTop: 6 },
-  truckOn: { backgroundColor: colors.tealTint },
-  radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  radioOn: { borderColor: colors.primary, backgroundColor: colors.primary },
   foot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   footer: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 18, paddingTop: 10, backgroundColor: colors.background, borderTopWidth: 1, borderTopColor: colors.border },
 });

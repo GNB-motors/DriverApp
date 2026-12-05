@@ -11,8 +11,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { AppText, Card, colors, elevation, radius } from "../../components/ui";
 import { mapPoints, trailCoordinates, trailSegments, validCoordinate } from "./mapGeometry";
 import { truckSvg } from "./truckIcon";
-import { markerHeading, MARKER_SIZE } from "./liveMap";
+import { LIVE_MAP_STYLE, markerHeading, MARKER_SIZE } from "./liveMap";
 import { clusterVehicles } from "./clustering";
+import { installOsmRoadMap, OSM_ROAD_TILE_URL, OsmRoadAttribution } from "./osmRoadTiles";
 
 const mapStyle = { width: "100%", height: 340 };
 
@@ -59,8 +60,10 @@ function MapCanvas({
   caption,
   style,
   mapStyle: customMapStyle,
+  roadPreview,
   children,
 }) {
+  const tileUrl = roadPreview ? OSM_ROAD_TILE_URL : null;
   const key =
     process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ||
     "AIzaSyBTdzCwl2NZxdXjQP9chBV5F7FxKj3triA";
@@ -152,6 +155,7 @@ function MapCanvas({
         zoom={zoom}
         onLoad={(instance) => {
           map.current = instance;
+          if (tileUrl) installOsmRoadMap(instance, window.google.maps, tileUrl);
           fit();
         }}
         onUnmount={() => {
@@ -165,8 +169,9 @@ function MapCanvas({
         options={{
           streetViewControl: false,
           fullscreenControl: !onExpand,
-          mapTypeControl: true,
+          mapTypeControl: !tileUrl,
           maxZoom: 18,
+          styles: roadPreview && !tileUrl ? LIVE_MAP_STYLE : undefined,
         }}
       >
         {clusteredItems.map((item) => {
@@ -271,6 +276,7 @@ function MapCanvas({
         )}
         {children}
       </GoogleMap>
+      {tileUrl && <OsmRoadAttribution />}
       {onExpand && (
         <Pressable
           accessibilityRole="button"
@@ -301,6 +307,7 @@ export default function FleetMap({
   caption,
   style,
   mapStyle: customMapStyle,
+  roadPreview = false,
   children,
 }) {
   const points = mapPoints(vehicles || []);
@@ -315,6 +322,7 @@ export default function FleetMap({
       caption={caption}
       style={style}
       mapStyle={customMapStyle}
+      roadPreview={roadPreview}
     >
       {children}
     </MapCanvas>

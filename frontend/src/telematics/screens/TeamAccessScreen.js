@@ -18,11 +18,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
-import { BackHeader, Card } from '../../components/ui';
+import { BackHeader } from '../../components/ui';
 import { CardListSkeleton } from '../components/SkeletonLoader';
-import { callSupportDesk } from '../components/OnboardingEmptyCard';
+import { SUPPORT_CONTACTS, callSupportContact } from '../../services/supportContacts';
 import { useManagerData } from '../context/ManagerDataContext';
 import { pickFromCamera, pickFromGallery } from '../../utils/pickImage';
+
+const TEAM_BLUE = '#1A56DB';
 
 // Standard Employee Documents tracked across web and mobile
 const EMPLOYEE_DOC_CONFIG = [
@@ -88,6 +90,7 @@ function extractLicenseNumber(doc) {
 
 export default function TeamAccessScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
+  const sheetInsets = { paddingBottom: Math.max(insets.bottom, 16) };
   const {
     service,
     branchId: contextBranchId,
@@ -496,6 +499,9 @@ export default function TeamAccessScreen({ navigation, route }) {
     selectedBranch === 'all'
       ? 'All branches (Enterprise Scope)'
       : branches.find((b) => b.id === selectedBranch)?.name || 'Branch Scope';
+  const detailsMobile = String(detailsModal.employee?.mobileNumber || detailsModal.employee?.phone || '').trim();
+  const callEmployee = (mobile) => Linking.openURL(`tel:${mobile}`)
+    .catch(() => Alert.alert('Unable to open the phone dialer'));
 
   return (
     <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
@@ -505,6 +511,8 @@ export default function TeamAccessScreen({ navigation, route }) {
         onBack={() => navigation.goBack()}
         right={
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Add employee"
             onPress={() => setAddModal((prev) => ({ ...prev, visible: true, error: '' }))}
             style={{
               minHeight: 40,
@@ -523,8 +531,27 @@ export default function TeamAccessScreen({ navigation, route }) {
 
       <ScrollView
         contentContainerStyle={s.scrollContent}
+        keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadEmployees(true)} colors={['#1A56DB']} />}
       >
+        <View style={s.searchInputWrapper}>
+          <Ionicons name="search-outline" size={18} color="#53709D" />
+          <TextInput
+            style={s.searchInput}
+            accessibilityLabel="Search team by name, mobile number, or role"
+            placeholder="Search name, mobile, or role"
+            placeholderTextColor="#64748B"
+            value={search}
+            onChangeText={setSearch}
+            autoCorrect={false}
+          />
+          {search ? (
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={17} color="#53709D" />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
         {/* Branch Switcher Card */}
         <View style={s.branchBannerCard}>
           <View style={s.branchBannerLeft}>
@@ -571,36 +598,7 @@ export default function TeamAccessScreen({ navigation, route }) {
           </View>
         </View>
 
-        {/* Search Bar & Add Employee Button */}
-        <View style={s.searchBarRow}>
-          <View style={s.searchInputWrapper}>
-            <Ionicons name="search-outline" size={16} color="#64748B" style={{ marginRight: 6 }} />
-            <TextInput
-              style={s.searchInput}
-              placeholder="Search by name, mobile, role..."
-              placeholderTextColor="#94A3B8"
-              value={search}
-              onChangeText={setSearch}
-            />
-            {search ? (
-              <TouchableOpacity onPress={() => setSearch('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Ionicons name="close-circle" size={16} color="#94A3B8" />
-              </TouchableOpacity>
-            ) : null}
-          </View>
-
-          <TouchableOpacity
-            style={s.addStaffBtn}
-            onPress={() => setAddModal((prev) => ({ ...prev, visible: true, error: '' }))}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="person-add" size={16} color="#FFFFFF" />
-            <Text style={s.addStaffBtnText}>Add</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Role Filter Chips */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterChipsContainer}>
+        <View style={s.filterChipsContainer} accessibilityRole="tablist" accessibilityLabel="Staff roles">
           {[
             { id: 'ALL', label: 'All Staff' },
             { id: 'DRIVER', label: 'Drivers' },
@@ -611,15 +609,20 @@ export default function TeamAccessScreen({ navigation, route }) {
             return (
               <TouchableOpacity
                 key={chip.id}
+                accessibilityRole="tab"
+                accessibilityLabel={chip.label}
+                accessibilityState={{ selected: isSel }}
                 style={[s.filterChip, isSel && s.filterChipActive]}
                 onPress={() => setRoleFilter(chip.id)}
                 activeOpacity={0.7}
               >
-                <Text style={[s.filterChipText, isSel && s.filterChipTextActive]}>{chip.label}</Text>
+                <Text style={[s.filterChipText, isSel && s.filterChipTextActive]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>
+                  {chip.label}
+                </Text>
               </TouchableOpacity>
             );
           })}
-        </ScrollView>
+        </View>
 
         {/* Employees List */}
         {loading ? (
@@ -642,13 +645,16 @@ export default function TeamAccessScreen({ navigation, route }) {
               <Ionicons name="add" size={18} color="#FFFFFF" />
               <Text style={s.emptyAddBtnText}>Add Your First Driver / Staff</Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={[s.emptyAddBtn, { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', marginTop: 8 }]}
-              onPress={callSupportDesk}
-            >
-              <Ionicons name="call-outline" size={17} color="#047857" />
-              <Text style={[s.emptyAddBtnText, { color: '#047857' }]}>Need Setup Help? Call Dev Gupta</Text>
-            </TouchableOpacity>
+            {SUPPORT_CONTACTS.map((contact) => (
+              <TouchableOpacity
+                key={contact.phone}
+                style={[s.emptyAddBtn, { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', marginTop: 8 }]}
+                onPress={() => callSupportContact(contact)}
+              >
+                <Ionicons name="call-outline" size={17} color="#047857" />
+                <Text style={[s.emptyAddBtnText, { color: '#047857' }]}>Setup help · {contact.name}</Text>
+              </TouchableOpacity>
+            ))}
           </View>
         ) : (
           <View style={s.employeeList}>
@@ -656,7 +662,7 @@ export default function TeamAccessScreen({ navigation, route }) {
               const name = emp.name || `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || 'Employee';
               const role = (emp.role || 'DRIVER').toUpperCase();
               const status = (emp.status || 'PENDING').toUpperCase();
-              const mobile = emp.mobileNumber || emp.phone || '-';
+              const mobile = String(emp.mobileNumber || emp.phone || '').trim();
               const branchText = emp.branchName || emp.currentBranchName || emp.location || 'Enterprise Staff';
               const isDeactivated = emp.branchStatus === 'DEACTIVATED' || status === 'DEACTIVATED';
               const isOwner = emp.isOwner || role === 'OWNER';
@@ -693,20 +699,7 @@ export default function TeamAccessScreen({ navigation, route }) {
                         </View>
                       </View>
 
-                      {/* Contact row */}
-                      <View style={s.contactRow}>
-                        <Ionicons name="call-outline" size={12} color="#64748B" />
-                        <Text style={s.contactText}>{mobile}</Text>
-                        {mobile !== '-' ? (
-                          <TouchableOpacity
-                            onPress={() => Linking.openURL(`tel:${mobile}`)}
-                            style={s.dialerSmallBtn}
-                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                          >
-                            <Ionicons name="call" size={10} color="#16A34A" />
-                          </TouchableOpacity>
-                        ) : null}
-                      </View>
+                      <Text style={s.contactText} numberOfLines={1}>{mobile || 'No mobile number'}</Text>
 
                       {/* Branch & Status meta */}
                       <View style={s.metaRow}>
@@ -725,38 +718,52 @@ export default function TeamAccessScreen({ navigation, route }) {
                     </View>
                   </View>
 
-                  {/* Right Column: Inline Action Buttons (Eye, Edit, Delete) */}
-                  <View style={s.actionsCol}>
-                    {/* 👁️ Eye Button: View Details & Documents */}
-                    <TouchableOpacity
-                      style={s.actionBtnEye}
-                      onPress={() => openEmployeeDetails(emp)}
-                      accessibilityLabel="View employee details and documents"
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons name="eye-outline" size={16} color="#1A56DB" />
-                    </TouchableOpacity>
+                  <View style={s.cardActions}>
+                    {/\d/.test(mobile) && (
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={`Call ${name} at ${mobile}`}
+                        onPress={() => callEmployee(mobile)}
+                        style={s.cardCallButton}
+                        hitSlop={{ top: 5, bottom: 2, left: 0, right: 0 }}
+                        activeOpacity={0.75}
+                      >
+                        <Ionicons name="call" size={13} color={TEAM_BLUE} />
+                        <Text style={s.cardCallText}>Call</Text>
+                      </TouchableOpacity>
+                    )}
+                    <View style={s.actionsCol}>
+                      <TouchableOpacity
+                        style={s.actionBtnEye}
+                        onPress={() => openEmployeeDetails(emp)}
+                        accessibilityRole="button"
+                        accessibilityLabel="View employee details and documents"
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="eye-outline" size={17} color={TEAM_BLUE} />
+                      </TouchableOpacity>
 
-                    {/* ✏️ Edit Button: Edit Employee */}
-                    <TouchableOpacity
-                      style={s.actionBtnEdit}
-                      onPress={() => openEditModal(emp)}
-                      accessibilityLabel="Edit employee"
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons name="create-outline" size={16} color="#0284C7" />
-                    </TouchableOpacity>
+                      <TouchableOpacity
+                        style={s.actionBtnEdit}
+                        onPress={() => openEditModal(emp)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Edit employee"
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="create-outline" size={17} color="#0284C7" />
+                      </TouchableOpacity>
 
-                    {/* 🗑️ Delete Button: Delete Employee */}
-                    <TouchableOpacity
-                      style={[s.actionBtnDelete, isOwner && { opacity: 0.3 }]}
-                      onPress={() => openDeleteModal(emp)}
-                      disabled={isOwner}
-                      accessibilityLabel="Delete employee"
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons name="trash-outline" size={16} color={isOwner ? '#94A3B8' : '#DC2626'} />
-                    </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[s.actionBtnDelete, isOwner && { opacity: 0.3 }]}
+                        onPress={() => openDeleteModal(emp)}
+                        disabled={isOwner}
+                        accessibilityRole="button"
+                        accessibilityLabel="Delete employee"
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="trash-outline" size={17} color={isOwner ? '#94A3B8' : '#DC2626'} />
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 </View>
               );
@@ -768,9 +775,9 @@ export default function TeamAccessScreen({ navigation, route }) {
       {/* =====================================================================
           MODAL 1: Employee Details & Verification Documents (Eye Button)
       ===================================================================== */}
-      <Modal visible={detailsModal.visible} animationType="slide" transparent onRequestClose={() => setDetailsModal((p) => ({ ...p, visible: false }))}>
+      <Modal visible={detailsModal.visible} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setDetailsModal((p) => ({ ...p, visible: false }))}>
         <View style={s.modalOverlay}>
-          <View style={s.detailsModalCard}>
+          <View style={[s.detailsModalCard, sheetInsets]}>
             {/* Modal Header */}
             <View style={s.modalHeader}>
               <View style={{ flex: 1 }}>
@@ -816,17 +823,19 @@ export default function TeamAccessScreen({ navigation, route }) {
                     <Text style={s.sectionCardTitle}>CONTACT INFORMATION</Text>
                     <View style={s.detailRow}>
                       <Text style={s.detailLabel}>Mobile Number:</Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Text style={s.detailValue}>{detailsModal.employee.mobileNumber || detailsModal.employee.phone || 'Not set'}</Text>
-                        {detailsModal.employee.mobileNumber ? (
+                      <View style={s.detailContact}>
+                        <Text style={s.detailValue}>{detailsMobile || 'Not set'}</Text>
+                        {/\d/.test(detailsMobile) && (
                           <TouchableOpacity
-                            onPress={() => Linking.openURL(`tel:${detailsModal.employee.mobileNumber}`)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Call ${detailsMobile}`}
+                            onPress={() => callEmployee(detailsMobile)}
                             style={s.callDialerBtn}
                           >
-                            <Ionicons name="call" size={12} color="#FFFFFF" />
+                            <Ionicons name="call" size={16} color="#FFFFFF" />
                             <Text style={s.callDialerBtnText}>Call</Text>
                           </TouchableOpacity>
-                        ) : null}
+                        )}
                       </View>
                     </View>
 
@@ -952,9 +961,9 @@ export default function TeamAccessScreen({ navigation, route }) {
       {/* =====================================================================
           MODAL 2: Edit Employee (Edit Button)
       ===================================================================== */}
-      <Modal visible={editModal.visible} animationType="slide" transparent onRequestClose={() => setEditModal((p) => ({ ...p, visible: false }))}>
+      <Modal visible={editModal.visible} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setEditModal((p) => ({ ...p, visible: false }))}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.modalOverlay}>
-          <View style={s.formModalCard}>
+          <View style={[s.formModalCard, sheetInsets]}>
             <View style={s.modalHeader}>
               <View>
                 <Text style={s.modalHeaderTitle}>Edit Employee</Text>
@@ -1109,9 +1118,9 @@ export default function TeamAccessScreen({ navigation, route }) {
       {/* =====================================================================
           MODAL 4: Add New Employee
       ===================================================================== */}
-      <Modal visible={addModal.visible} animationType="slide" transparent onRequestClose={() => setAddModal((p) => ({ ...p, visible: false }))}>
+      <Modal visible={addModal.visible} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setAddModal((p) => ({ ...p, visible: false }))}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.modalOverlay}>
-          <View style={s.formModalCard}>
+          <View style={[s.formModalCard, sheetInsets]}>
             <View style={s.modalHeader}>
               <View>
                 <Text style={s.modalHeaderTitle}>Add Employee</Text>
@@ -1205,9 +1214,9 @@ export default function TeamAccessScreen({ navigation, route }) {
       {/* =====================================================================
           MODAL 5: Branch Selector Bottom Sheet
       ===================================================================== */}
-      <Modal visible={branchSelectorVisible} animationType="slide" transparent onRequestClose={() => setBranchSelectorVisible(false)}>
+      <Modal visible={branchSelectorVisible} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setBranchSelectorVisible(false)}>
         <View style={s.modalOverlay}>
-          <View style={s.branchSheetCard}>
+          <View style={[s.branchSheetCard, sheetInsets]}>
             <View style={s.modalHeader}>
               <View>
                 <Text style={s.modalHeaderTitle}>Select Operational Branch</Text>
@@ -1371,7 +1380,7 @@ const s = StyleSheet.create({
   switchBranchBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#1A56DB',
+    color: TEAM_BLUE,
   },
 
   // KPI Row
@@ -1401,65 +1410,50 @@ const s = StyleSheet.create({
     marginTop: 2,
   },
 
-  // Search & Add Bar
-  searchBarRow: {
-    flexDirection: 'row',
-    gap: 10,
-    alignItems: 'center',
-  },
   searchInputWrapper: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
     backgroundColor: '#FFFFFF',
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#DCE4F1',
     paddingHorizontal: 12,
-    height: 42,
+    minHeight: 46,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
+    minWidth: 0,
+    paddingVertical: 0,
+    fontSize: 14,
     color: '#0F172A',
   },
-  addStaffBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#1A56DB',
-    paddingHorizontal: 14,
-    height: 42,
-    borderRadius: 10,
-  },
-  addStaffBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
-  },
 
-  // Filter Chips
   filterChipsContainer: {
     flexDirection: 'row',
-    gap: 8,
-    paddingVertical: 2,
+    gap: 4,
+    padding: 4,
+    backgroundColor: '#E9EFF8',
+    borderRadius: 13,
   },
   filterChip: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    justifyContent: 'center',
     paddingVertical: 6,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    paddingHorizontal: 4,
+    borderRadius: 9,
   },
   filterChipActive: {
-    backgroundColor: '#1A56DB',
-    borderColor: '#1A56DB',
+    backgroundColor: TEAM_BLUE,
   },
   filterChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#475569',
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '700',
+    color: '#3D506F',
+    textAlign: 'center',
   },
   filterChipTextActive: {
     color: '#FFFFFF',
@@ -1518,30 +1512,32 @@ const s = StyleSheet.create({
   employeeCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
-    padding: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 8,
     elevation: 1,
     shadowColor: '#000',
     shadowOpacity: 0.03,
     shadowOffset: { width: 0, height: 1 },
   },
   employeeMainCol: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    flex: 1,
+    gap: 8,
   },
   avatarWrapper: {
     position: 'relative',
   },
   avatarCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1588,11 +1584,13 @@ const s = StyleSheet.create({
   },
   empDetailsCol: {
     flex: 1,
+    minWidth: 0,
     gap: 3,
   },
   empNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
   },
   empName: {
@@ -1630,23 +1628,16 @@ const s = StyleSheet.create({
   roleBadgeOwnerText: {
     color: '#B45309',
   },
-  contactRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
   contactText: {
     fontSize: 12,
     color: '#64748B',
-  },
-  dialerSmallBtn: {
-    padding: 2,
-    backgroundColor: '#DCFCE7',
-    borderRadius: 4,
+    flexShrink: 1,
+    fontVariant: ['tabular-nums'],
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
     marginTop: 2,
   },
@@ -1690,32 +1681,51 @@ const s = StyleSheet.create({
     fontWeight: '700',
   },
 
-  // Action Buttons Column
+  cardActions: {
+    gap: 4,
+  },
+  cardCallButton: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 28,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: '#AEC8FA',
+    backgroundColor: '#EAF2FF',
+  },
+  cardCallText: {
+    color: TEAM_BLUE,
+    fontSize: 12,
+    fontWeight: '800',
+  },
   actionsCol: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginLeft: 8,
+    gap: 4,
   },
   actionBtnEye: {
-    width: 34,
-    height: 34,
+    width: 32,
+    height: 36,
     borderRadius: 8,
     backgroundColor: '#EFF6FF',
     justifyContent: 'center',
     alignItems: 'center',
   },
   actionBtnEdit: {
-    width: 34,
-    height: 34,
+    width: 32,
+    height: 36,
     borderRadius: 8,
     backgroundColor: '#F0F9FF',
     justifyContent: 'center',
     alignItems: 'center',
   },
   actionBtnDelete: {
-    width: 34,
-    height: 34,
+    width: 32,
+    height: 36,
     borderRadius: 8,
     backgroundColor: '#FEF2F2',
     justifyContent: 'center',
@@ -1825,18 +1835,29 @@ const s = StyleSheet.create({
     fontWeight: '600',
     color: '#0F172A',
   },
+  detailContact: {
+    flexShrink: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
   callDialerBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#16A34A',
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 6,
+    justifyContent: 'center',
+    gap: 7,
+    minHeight: 44,
+    minWidth: 80,
+    backgroundColor: TEAM_BLUE,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 10,
   },
   callDialerBtnText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
 

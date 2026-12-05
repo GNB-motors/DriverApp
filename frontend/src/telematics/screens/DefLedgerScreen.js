@@ -18,10 +18,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import { BackHeader } from '../../components/ui';
+import { Skeleton } from '../../components/ui/Skeleton';
 import { CardListSkeleton } from '../components/SkeletonLoader';
 import { OnboardingEmptyCard } from '../components/OnboardingEmptyCard';
 import { useManagerData } from '../context/ManagerDataContext';
 import { pickFromCamera, pickFromGallery } from '../../utils/pickImage';
+import { colors } from '../../theme/tokens';
 
 // ----------------------------------------------------------------------------
 // DEF Status Configuration (exact parity with web defLedgerStatus.js)
@@ -103,11 +105,6 @@ function signedLitres(val, decimals = 1) {
   return `${sign}${safeFormatNumber(num, decimals)} L`;
 }
 
-function formatMoney(amount) {
-  if (amount == null || isNaN(amount)) return '₹0';
-  return `₹${safeFormatNumber(amount, 0)}`;
-}
-
 function formatDate(dateStr) {
   if (!dateStr) return '—';
   try {
@@ -187,6 +184,7 @@ class ErrorBoundary extends Component {
 // ----------------------------------------------------------------------------
 function DefLedgerContent({ navigation }) {
   const insets = useSafeAreaInsets();
+  const sheetInsets = { paddingBottom: Math.max(insets.bottom, 16) };
   const { service, branchId, data: managerData, loading: managerLoading } = useManagerData?.() || {};
 
   // Data states
@@ -201,6 +199,7 @@ function DefLedgerContent({ navigation }) {
   const [freshFilter, setFreshFilter] = useState('all');
   const [filterModalOpen, setFilterModalOpen] = useState(false);
   const [freshModalOpen, setFreshModalOpen] = useState(false);
+  const [coverageOpen, setCoverageOpen] = useState(false);
 
   // Evidence Drawer modal state
   const [evidenceVehicle, setEvidenceVehicle] = useState(null);
@@ -550,178 +549,153 @@ function DefLedgerContent({ navigation }) {
     ]);
   };
 
+  const summary = [
+    { label: 'Trucks', value: totals.vehicles ?? rawVehicles.length },
+    { label: 'AdBlue logged', value: claimsTracked ? formatLitres(totals.claimedAdblueL, 0) : 'Not logged' },
+    { label: 'DEF burned', value: formatLitres(totals.telemetryDefL, 0) },
+    { label: 'Needs review', value: totals.flagged ?? 0 },
+  ];
+  const statusLabel = FILTER_CHIPS.find((option) => option.id === statusFilter)?.label || 'Status';
+  const freshnessLabel = FRESHNESS_FILTERS.find((option) => option.id === freshFilter)?.label || 'Freshness';
+
   return (
-    <View style={[s.container, { backgroundColor: '#F3F3F6' }]}>
-      {/* R27 AdBlue · 30 days Flat Header w/ + Log */}
+    <View style={s.container}>
       <BackHeader
-        title="AdBlue · 30 days"
+        title="AdBlue"
+        subtitle="Last 30 days"
         onBack={() => navigation.goBack()}
+        style={[s.pageHeader, { paddingLeft: insets.left + 12, paddingRight: insets.right + 12 }]}
         right={
-          <TouchableOpacity
-            onPress={() => openLogModal()}
-            style={{
-              minHeight: 40,
-              paddingHorizontal: 12,
-              borderRadius: 12,
-              backgroundColor: '#EAEEFF',
-              justifyContent: 'center',
-            }}
-          >
-            <Text style={{ fontSize: 14, fontWeight: '700', color: '#213EA7' }}>
-              + Log
-            </Text>
-          </TouchableOpacity>
+          <View style={s.headerActions}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Export CSV"
+              style={s.headerButton}
+              onPress={handleExportCSV}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="share-outline" size={15} color="#24479C" />
+              <Text style={s.headerButtonText}>Export</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Log AdBlue"
+              style={[s.headerButton, s.headerButtonPrimary]}
+              onPress={() => openLogModal()}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="add" size={16} color="#FFFFFF" />
+              <Text style={[s.headerButtonText, s.headerButtonTextPrimary]}>Log</Text>
+            </TouchableOpacity>
+          </View>
         }
       />
 
-      {/* Action Bar: Export CSV & Refresh */}
-      <View style={s.topActionBar}>
-        <TouchableOpacity
-          style={s.exportOutlineBtn}
-          onPress={handleExportCSV}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="share-outline" size={16} color="#213EA7" />
-          <Text style={[s.exportOutlineBtnText, { color: '#213EA7' }]}>Export CSV</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={s.refreshIconBtn}
-          onPress={() => loadData(true)}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="refresh" size={18} color="#555E74" />
-        </TouchableOpacity>
-      </View>
-
       <ScrollView
         contentContainerStyle={s.scrollContent}
+        keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} colors={['#213EA7']} />}
       >
-        <View style={{ padding: 14, borderRadius: 14, backgroundColor: '#EAEEFF' }}>
-          <Text style={{ fontSize: 14, fontWeight: '600', color: '#213EA7' }}>
-            Healthy is 3 to 6 L of AdBlue for every 100 L of diesel.
-          </Text>
-        </View>
-        {/* KPI Metric Summary Grid */}
-        <View style={s.kpiGrid}>
-          {/* Card 1: Registered Trucks */}
-          <View style={s.kpiCard}>
-            <View style={s.kpiIconCircle}>
-              <Ionicons name="bus-outline" size={18} color="#1A56DB" />
-            </View>
-            <Text style={s.kpiVal}>{totals.vehicles ?? rawVehicles.length}</Text>
-            <Text style={s.kpiLabel}>Registered Trucks</Text>
-            <Text style={s.kpiNote}>
-              {totals.withData ?? rawVehicles.length} with data
-              {staleCount > 0 ? ` · ${staleCount} stale` : ''}
-            </Text>
-          </View>
-
-          {/* Card 2: AdBlue Logged */}
-          <View style={s.kpiCard}>
-            <View style={[s.kpiIconCircle, { backgroundColor: '#EEF2FF' }]}>
-              <Ionicons name="receipt-outline" size={18} color="#4F46E5" />
-            </View>
-            <Text style={[s.kpiVal, { color: '#4F46E5' }]}>
-              {claimsTracked ? formatLitres(totals.claimedAdblueL, 0) : 'Not logged'}
-            </Text>
-            <Text style={s.kpiLabel}>AdBlue Logged</Text>
-            <Text style={s.kpiNote}>
-              Sensors saw {formatLitres(totals.sensorFillL, 0)} go in
-            </Text>
-          </View>
-
-          {/* Card 3: DEF Burned */}
-          <View style={s.kpiCard}>
-            <View style={[s.kpiIconCircle, { backgroundColor: '#ECFDF5' }]}>
-              <Ionicons name="flame-outline" size={18} color="#16A34A" />
-            </View>
-            <Text style={[s.kpiVal, { color: '#16A34A' }]}>
-              {formatLitres(totals.telemetryDefL, 0)}
-            </Text>
-            <Text style={s.kpiLabel}>DEF Burned</Text>
-            <Text style={s.kpiNote}>
-              Dosing {totals.dosingRatioPct != null ? `${totals.dosingRatioPct}%` : '—'} of diesel
-            </Text>
-          </View>
-
-          {/* Card 4: Needs Review */}
-          <View style={s.kpiCard}>
-            <View style={[s.kpiIconCircle, { backgroundColor: '#FEE2E2' }]}>
-              <Ionicons name="alert-circle-outline" size={18} color="#DC2626" />
-            </View>
-            <Text style={[s.kpiVal, { color: '#DC2626' }]}>
-              {totals.flagged ?? 0}
-            </Text>
-            <Text style={s.kpiLabel}>Needs Review</Text>
-            <Text style={s.kpiNote}>Drains & impossible fills</Text>
-          </View>
-        </View>
-
-        {/* Telemetry Window Banner */}
-        <View style={s.windowBanner}>
-          <View style={s.windowRow}>
-            <Ionicons name="time-outline" size={14} color="#1A56DB" />
-            <Text style={s.windowTitle}>Telemetry Coverage Window:</Text>
-            <Text style={s.windowSpan}>
-              {coverageRange.from !== '—' && coverageRange.to !== '—'
-                ? `${coverageRange.from} – ${coverageRange.to}`
-                : 'No telemetry span'}
-            </Text>
-          </View>
-          <Text style={s.windowNote}>
-            Telemetry older than 48h is marked stale. Each truck covers its own span.
-          </Text>
-        </View>
-
-        {/* Search & Filter Bar */}
-        <View style={s.filterRow}>
+        <View style={s.findPanel}>
           <View style={s.searchBox}>
-            <Ionicons name="search-outline" size={16} color="#64748B" style={{ marginRight: 6 }} />
+            <Ionicons name="search-outline" size={17} color="#53709D" />
             <TextInput
               style={s.searchInput}
-              placeholder="Search truck plate (e.g. UP64)..."
-              placeholderTextColor="#94A3B8"
+              accessibilityLabel="Search AdBlue by truck plate"
+              placeholder="Search truck plate"
+              placeholderTextColor="#667890"
               value={search}
               onChangeText={setSearch}
               autoCapitalize="characters"
+              autoCorrect={false}
             />
             {search ? (
-              <TouchableOpacity onPress={() => setSearch('')}>
-                <Ionicons name="close-circle" size={16} color="#94A3B8" />
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')} hitSlop={8}>
+                <Ionicons name="close-circle" size={16} color="#53709D" />
               </TouchableOpacity>
             ) : null}
           </View>
 
-          {/* Status Dropdown Pill */}
-          <TouchableOpacity
-            style={s.filterDropdownPill}
-            onPress={() => setFilterModalOpen(true)}
-            activeOpacity={0.8}
-          >
-            <Text style={s.filterDropdownPillText} numberOfLines={1}>
-              {FILTER_CHIPS.find((c) => c.id === statusFilter)?.label || 'Status'}
-            </Text>
-            <Ionicons name="chevron-down" size={14} color="#1A56DB" />
-          </TouchableOpacity>
+          <View style={s.filterRow}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`DEF status: ${statusLabel}`}
+              accessibilityState={{ expanded: filterModalOpen }}
+              style={[s.filterDropdown, statusFilter !== 'all' && s.filterDropdownActive]}
+              onPress={() => setFilterModalOpen(true)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="options-outline" size={16} color="#536784" />
+              <Text style={s.filterDropdownText} numberOfLines={1}>{statusLabel}</Text>
+              <Ionicons name="chevron-down" size={16} color="#24479C" />
+            </TouchableOpacity>
 
-          {/* Freshness Dropdown Pill */}
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`Telemetry freshness: ${freshnessLabel}`}
+              accessibilityState={{ expanded: freshModalOpen }}
+              style={[s.filterDropdown, freshFilter !== 'all' && s.filterDropdownActive]}
+              onPress={() => setFreshModalOpen(true)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="time-outline" size={16} color="#536784" />
+              <Text style={s.filterDropdownText} numberOfLines={1}>{freshnessLabel}</Text>
+              <Ionicons name="chevron-down" size={16} color="#24479C" />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <View style={s.kpiGrid}>
+          {summary.map(({ label, value }, index) => (
+            <View key={label} style={[s.kpiCard, index > 0 && s.kpiDivider]} accessible accessibilityLabel={`${label}, ${ledgerData ? value : loading ? 'Loading' : 'Unavailable'}`}>
+              {loading && !ledgerData ? (
+                <Skeleton width="70%" height={18} borderRadius={4} style={s.kpiSkeleton} />
+              ) : (
+                <Text style={s.kpiVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                  {ledgerData ? value : '—'}
+                </Text>
+              )}
+              <Text style={s.kpiLabel}>{label}</Text>
+            </View>
+          ))}
+        </View>
+
+        <View style={s.ledgerHeading}>
+          <View style={s.ledgerName}>
+            <Text accessibilityRole="header" style={s.ledgerTitle}>Truck ledger</Text>
+            {!loading && ledgerData && <Text style={s.ledgerCount}>{filteredVehicles.length}</Text>}
+          </View>
           <TouchableOpacity
-            style={[s.filterDropdownPill, { maxWidth: 155 }]}
-            onPress={() => setFreshModalOpen(true)}
-            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: coverageOpen }}
+            onPress={() => setCoverageOpen((open) => !open)}
+            style={s.coverageButton}
           >
-            <Text style={s.filterDropdownPillText} numberOfLines={1}>
-              {FRESHNESS_FILTERS.find((f) => f.id === freshFilter)?.label || 'Freshness'}
-            </Text>
-            <Ionicons name="chevron-down" size={14} color="#1A56DB" />
+            <Text style={s.coverageButtonText}>Coverage & dosing</Text>
+            <Ionicons name={coverageOpen ? 'chevron-up' : 'chevron-down'} size={14} color="#24479C" />
           </TouchableOpacity>
         </View>
+        {coverageOpen && (
+          <View style={s.windowBanner}>
+            <Text style={s.windowTitle}>Telemetry coverage</Text>
+            <Text style={s.windowNote}>
+              {coverageRange.from !== '—' && coverageRange.to !== '—'
+                ? `${coverageRange.from} – ${coverageRange.to}`
+                : 'No telemetry span'}
+            </Text>
+            <Text style={s.windowNote}>
+              {totals.withData ?? rawVehicles.length} trucks with data · {staleCount} stale. Telemetry older than 48 hours is marked stale.
+            </Text>
+            <Text style={s.windowNote}>
+              Sensor-recorded fills: {formatLitres(totals.sensorFillL, 0)} · DEF dosing: {totals.dosingRatioPct != null ? `${totals.dosingRatioPct}% of diesel` : '—'}
+            </Text>
+            <Text style={s.windowNote}>Typical dosing is 3 to 6 L of AdBlue per 100 L of diesel. Review flags include drains and impossible fills.</Text>
+          </View>
+        )}
 
         {/* Ledger Vehicles List */}
         {loading || (managerLoading && !managerData) ? (
-          <CardListSkeleton count={4} showStats statCount={2} />
+          <CardListSkeleton count={4} />
         ) : filteredVehicles.length === 0 ? (
           !managerLoading && managerData && rawVehicles.length === 0 && !(managerData?.vehicles || []).length ? (
             <OnboardingEmptyCard
@@ -743,108 +717,68 @@ function DefLedgerContent({ navigation }) {
         ) : (
           filteredVehicles.map((v, index) => {
             const statusCfg = STATUS_CONFIG[v.status] || STATUS_CONFIG.NO_DATA;
-            const isVerified = claimsTracked && (v.flagCount ?? (v.flags?.length || 0)) === 0;
             const flagsCount = v.flagCount ?? (v.flags?.length || 0);
-            const fillsCount = v.sensorFillCount ?? (v.fills?.length || 0);
-            const band = v.defBand || {};
-            const isNegativeBalance = v.expectedBalanceL != null && v.expectedBalanceL < 0;
+            const metrics = [
+              ['Logged', claimsTracked ? formatLitres(v.claimedAdblueL) : 'Not logged'],
+              ['Burned', formatLitres(v.telemetryDefL)],
+              ['Sensor fills', formatLitres(v.sensorFillL)],
+              ['Balance', claimsTracked ? signedLitres(v.expectedBalanceL) : '—'],
+            ];
 
             return (
               <View
                 key={v.vehicleId || v.registrationNumber || `def-truck-${index}`}
                 style={s.truckCard}
               >
-                {/* Truck Header */}
                 <View style={s.truckCardHeader}>
-                  <View style={s.plateBadge}>
-                    <View style={s.plateIndPill}>
-                      <Text style={s.plateIndText}>IND</Text>
+                  <View style={s.truckIdentity}>
+                    <View style={s.truckIcon}>
+                      <Ionicons name="bus-outline" size={19} color="#24479C" />
                     </View>
-                    <Text style={s.plateNumberText}>{v.registrationNumber || 'TRUCK'}</Text>
-                  </View>
-
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    {isVerified && (
-                      <View style={s.verifiedTag}>
-                        <Ionicons name="checkmark-circle" size={12} color="#166534" />
-                        <Text style={s.verifiedTagText}>Verified</Text>
-                      </View>
-                    )}
-
-                    <View style={[s.statusTag, { backgroundColor: statusCfg.bg, borderColor: statusCfg.border }]}>
-                      <Text style={[s.statusTagText, { color: statusCfg.color }]}>{statusCfg.label}</Text>
+                    <View style={s.truckIdentityText}>
+                      <Text style={s.truckPlate}>{v.registrationNumber || 'Unknown truck'}</Text>
+                      {v.dosingRatioPct != null && <Text style={s.dosingText}>DEF dosing {v.dosingRatioPct}%</Text>}
                     </View>
                   </View>
-                </View>
 
-                {/* 4 Core Metrics Grid */}
-                <View style={s.metricsGrid}>
-                  <View style={s.metricBox}>
-                    <Text style={s.metricBoxLabel}>LOGGED ADBLUE</Text>
-                    <Text style={s.metricBoxVal}>
-                      {claimsTracked ? formatLitres(v.claimedAdblueL) : 'Not logged'}
-                    </Text>
-                  </View>
-
-                  <View style={s.metricBox}>
-                    <Text style={s.metricBoxLabel}>DEF BURNED</Text>
-                    <Text style={[s.metricBoxVal, { color: '#0F172A' }]}>
-                      {formatLitres(v.telemetryDefL)}
-                    </Text>
-                  </View>
-
-                  <View style={s.metricBox}>
-                    <Text style={s.metricBoxLabel}>SENSOR FILLS</Text>
-                    <Text style={[s.metricBoxVal, { color: '#0284C7' }]}>
-                      {formatLitres(v.sensorFillL)}
-                    </Text>
-                  </View>
-
-                  <View style={s.metricBox}>
-                    <Text style={s.metricBoxLabel}>BALANCE</Text>
-                    <Text
-                      style={[
-                        s.metricBoxVal,
-                        isNegativeBalance ? { color: '#DC2626' } : { color: '#16A34A' },
-                      ]}
-                    >
-                      {claimsTracked ? signedLitres(v.expectedBalanceL) : '—'}
-                    </Text>
+                  <View style={[s.truckStatus, { backgroundColor: statusCfg.bg }]}>
+                    <Text style={[s.statusTagText, { color: v.status === 'NO_DATA' ? '#475569' : statusCfg.color }]}>{statusCfg.label}</Text>
                   </View>
                 </View>
 
-                {/* Dosing Details & Coverage */}
-                <View style={s.dosingRow}>
-                  <Ionicons name="water-outline" size={14} color="#64748B" />
-                  <Text style={s.dosingText}>
-                    DEF{' '}
-                    <Text style={{ fontWeight: '700', color: '#0F172A' }}>
-                      {v.dosingRatioPct != null ? `${v.dosingRatioPct}%` : '—'}
-                    </Text>{' '}
-                    of {formatLitres(v.fuelUsedL, 0)} diesel
-                    {band.min != null && band.max != null ? ` · normal ${band.min}–${band.max}%` : ''}
-                  </Text>
+                <View style={s.truckMetrics}>
+                  {metrics.map(([label, value]) => (
+                    <View key={label} style={s.truckMetric}>
+                      <Text style={s.truckMetricLabel}>{label}</Text>
+                      <Text style={[s.truckMetricValue, label === 'Balance' && claimsTracked && v.expectedBalanceL < 0 && s.negativeBalance]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                        {value}
+                      </Text>
+                    </View>
+                  ))}
                 </View>
 
-                {/* Card Actions Footer */}
                 <View style={s.truckCardFooter}>
                   <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`View evidence for ${v.registrationNumber || 'truck'}`}
                     style={s.evidenceBtn}
                     onPress={() => setEvidenceVehicle(v)}
                     activeOpacity={0.7}
                   >
-                    <Ionicons name="eye-outline" size={14} color="#1A56DB" />
                     <Text style={s.evidenceBtnText}>
-                      View Evidence {flagsCount > 0 ? `(${flagsCount} flags)` : fillsCount > 0 ? `(${fillsCount} fills)` : ''}
+                      Evidence{flagsCount > 0 ? ` · ${flagsCount} ${flagsCount === 1 ? 'flag' : 'flags'}` : ''}
                     </Text>
+                    <Ionicons name="chevron-forward" size={14} color="#24479C" />
                   </TouchableOpacity>
 
                   <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`Log AdBlue for ${v.registrationNumber || 'truck'}`}
                     style={s.logBtnOnCard}
                     onPress={() => openLogModal(v.vehicleId)}
                     activeOpacity={0.8}
                   >
-                    <Ionicons name="add" size={14} color="#FFFFFF" />
+                    <Ionicons name="add" size={16} color="#FFFFFF" />
                     <Text style={s.logBtnOnCardText}>Log AdBlue</Text>
                   </TouchableOpacity>
                 </View>
@@ -857,9 +791,9 @@ function DefLedgerContent({ navigation }) {
       {/* =====================================================================
           MODAL 1: Status Filter Bottom Sheet
       ===================================================================== */}
-      <Modal visible={filterModalOpen} animationType="slide" transparent onRequestClose={() => setFilterModalOpen(false)}>
+      <Modal visible={filterModalOpen} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setFilterModalOpen(false)}>
         <View style={s.modalOverlay}>
-          <View style={s.sheetCard}>
+          <View style={[s.sheetCard, sheetInsets]}>
             <View style={s.modalHeader}>
               <Text style={s.modalHeaderTitle}>Filter by DEF Status</Text>
               <TouchableOpacity onPress={() => setFilterModalOpen(false)} style={s.modalCloseBtn}>
@@ -873,6 +807,8 @@ function DefLedgerContent({ navigation }) {
                 return (
                   <TouchableOpacity
                     key={chip.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: isSel }}
                     style={[s.sheetOptionRow, isSel && s.sheetOptionRowSelected]}
                     onPress={() => {
                       setStatusFilter(chip.id);
@@ -898,9 +834,9 @@ function DefLedgerContent({ navigation }) {
       {/* =====================================================================
           MODAL 2: Freshness Filter Bottom Sheet
       ===================================================================== */}
-      <Modal visible={freshModalOpen} animationType="slide" transparent onRequestClose={() => setFreshModalOpen(false)}>
+      <Modal visible={freshModalOpen} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setFreshModalOpen(false)}>
         <View style={s.modalOverlay}>
-          <View style={s.sheetCard}>
+          <View style={[s.sheetCard, sheetInsets]}>
             <View style={s.modalHeader}>
               <Text style={s.modalHeaderTitle}>Filter by Telemetry Freshness</Text>
               <TouchableOpacity onPress={() => setFreshModalOpen(false)} style={s.modalCloseBtn}>
@@ -914,6 +850,8 @@ function DefLedgerContent({ navigation }) {
                 return (
                   <TouchableOpacity
                     key={f.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: isSel }}
                     style={[s.sheetOptionRow, isSel && s.sheetOptionRowSelected]}
                     onPress={() => {
                       setFreshFilter(f.id);
@@ -939,9 +877,9 @@ function DefLedgerContent({ navigation }) {
       {/* =====================================================================
           MODAL 3: Slide-Up Evidence Drawer (Exact Parity with Web DefDetailDrawer)
       ===================================================================== */}
-      <Modal visible={!!evidenceVehicle} animationType="slide" transparent onRequestClose={() => setEvidenceVehicle(null)}>
+      <Modal visible={!!evidenceVehicle} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setEvidenceVehicle(null)}>
         <View style={s.modalOverlay}>
-          <View style={s.drawerSheetCard}>
+          <View style={[s.drawerSheetCard, sheetInsets]}>
             {/* Drawer Header */}
             <View style={s.modalHeader}>
               <View>
@@ -1038,6 +976,13 @@ function DefLedgerContent({ navigation }) {
                     </View>
                   </View>
 
+                  <Text style={s.dosingText}>
+                    DEF dosing {evidenceVehicle.dosingRatioPct != null ? `${evidenceVehicle.dosingRatioPct}%` : '—'} · {formatLitres(evidenceVehicle.fuelUsedL, 0)} diesel burned
+                    {evidenceVehicle.defBand?.min != null && evidenceVehicle.defBand?.max != null
+                      ? ` · Normal band ${evidenceVehicle.defBand.min}–${evidenceVehicle.defBand.max}%`
+                      : ''}
+                  </Text>
+
                   {/* Review Flags Section */}
                   <View>
                     <View style={s.sectionHeaderRow}>
@@ -1122,9 +1067,9 @@ function DefLedgerContent({ navigation }) {
       {/* =====================================================================
           MODAL 4: Log AdBlue Form Modal
       ===================================================================== */}
-      <Modal visible={logModal.visible} animationType="slide" transparent onRequestClose={() => setLogModal((p) => ({ ...p, visible: false }))}>
+      <Modal visible={logModal.visible} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setLogModal((p) => ({ ...p, visible: false }))}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.modalOverlay}>
-          <View style={s.formModalCard}>
+          <View style={[s.formModalCard, sheetInsets]}>
             <View style={s.modalHeader}>
               <View>
                 <Text style={s.modalHeaderTitle}>Log AdBlue Top-up</Text>
@@ -1278,9 +1223,9 @@ function DefLedgerContent({ navigation }) {
       {/* =====================================================================
           MODAL 5: Searchable Vehicle Picker
       ===================================================================== */}
-      <Modal visible={vehiclePickerOpen} animationType="slide" transparent onRequestClose={() => setVehiclePickerOpen(false)}>
+      <Modal visible={vehiclePickerOpen} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setVehiclePickerOpen(false)}>
         <View style={s.modalOverlay}>
-          <View style={s.pickerSheet}>
+          <View style={[s.pickerSheet, sheetInsets]}>
             <View style={s.modalHeader}>
               <View>
                 <Text style={s.modalHeaderTitle}>Select Vehicle</Text>
@@ -1351,9 +1296,9 @@ function DefLedgerContent({ navigation }) {
       {/* =====================================================================
           MODAL 6: Searchable Driver Picker
       ===================================================================== */}
-      <Modal visible={driverPickerOpen} animationType="slide" transparent onRequestClose={() => setDriverPickerOpen(false)}>
+      <Modal visible={driverPickerOpen} animationType="slide" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => setDriverPickerOpen(false)}>
         <View style={s.modalOverlay}>
-          <View style={s.pickerSheet}>
+          <View style={[s.pickerSheet, sheetInsets]}>
             <View style={s.modalHeader}>
               <View>
                 <Text style={s.modalHeaderTitle}>Select Driver</Text>
@@ -1437,179 +1382,183 @@ export default function DefLedgerScreen(props) {
 const s = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F3F5FA',
   },
 
-  // Top Action Bar
-  topActionBar: {
+  pageHeader: {
+    gap: 8,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  headerButton: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD9F2',
+    backgroundColor: '#F2F6FF',
+  },
+  headerButtonPrimary: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primary,
+  },
+  headerButtonText: {
+    color: '#24479C',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  headerButtonTextPrimary: {
+    color: '#FFFFFF',
+  },
+  scrollContent: {
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 780,
+    padding: 14,
+    paddingBottom: 36,
+    gap: 10,
+  },
+  findPanel: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#DCE4F1',
+  },
+  searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    paddingHorizontal: 12,
+    minHeight: 46,
   },
-  logAdBluePrimaryBtn: {
+  searchInput: {
     flex: 1,
-    minHeight: 44,
+    minWidth: 0,
+    paddingVertical: 0,
+    fontSize: 14,
+    color: '#17233B',
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 4,
+    padding: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#DCE4F1',
+  },
+  filterDropdown: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#1A56DB',
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-  },
-  logAdBluePrimaryBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
-    flexShrink: 1,
-  },
-  exportOutlineBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
     minHeight: 44,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
     borderRadius: 10,
   },
-  exportOutlineBtnText: {
-    color: '#1A56DB',
+  filterDropdownActive: {
+    backgroundColor: '#EAF1FF',
+  },
+  filterDropdownText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
     fontWeight: '700',
-    fontSize: 12.5,
+    color: '#24479C',
   },
-  refreshIconBtn: {
-    padding: 9,
-    borderRadius: 8,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
-    gap: 14,
-  },
-
-  // KPI Grid
   kpiGrid: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
+    backgroundColor: colors.primary,
+    borderRadius: 16,
+    paddingVertical: 13,
+    overflow: 'hidden',
   },
   kpiCard: {
-    width: '48.5%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 2,
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 8,
+    gap: 5,
   },
-  kpiIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: '#EFF6FF',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 4,
+  kpiDivider: {
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: 'rgba(255, 255, 255, 0.35)',
+  },
+  kpiSkeleton: {
+    backgroundColor: 'rgba(255, 255, 255, 0.55)',
   },
   kpiVal: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#0F172A',
+    fontVariant: ['tabular-nums'],
+    color: '#FFFFFF',
   },
   kpiLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
-  },
-  kpiNote: {
     fontSize: 10.5,
-    color: '#64748B',
-    marginTop: 2,
+    lineHeight: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
-
-  // Window Banner
-  windowBanner: {
-    backgroundColor: '#EFF6FF',
-    borderRadius: 10,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    gap: 4,
-  },
-  windowRow: {
+  ledgerHeading: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'space-between',
+    columnGap: 8,
   },
-  windowTitle: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#1E40AF',
+  ledgerTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#17233B',
   },
-  windowSpan: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#1A56DB',
-  },
-  windowNote: {
-    fontSize: 11,
-    color: '#3B82F6',
-  },
-
-  // Filter Row
-  filterRow: {
+  ledgerName: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  searchBox: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    paddingHorizontal: 10,
-    height: 40,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 12.5,
-    color: '#0F172A',
-  },
-  filterDropdownPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#EFF6FF',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    minHeight: 42,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    maxWidth: 130,
-  },
-  filterDropdownPillText: {
-    fontSize: 11.5,
+  ledgerCount: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: '#E6ECF8',
+    color: '#3E557C',
+    fontSize: 11,
     fontWeight: '700',
-    color: '#1A56DB',
-    flexShrink: 1,
+  },
+  coverageButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 38,
+  },
+  coverageButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#24479C',
+  },
+  windowBanner: {
+    backgroundColor: '#EDF3FF',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#D2E0FA',
+    gap: 5,
+  },
+  windowTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#24479C',
+  },
+  windowNote: {
+    fontSize: 12,
+    color: '#44536D',
+    lineHeight: 16,
   },
 
   // Loading & Empty
@@ -1658,8 +1607,9 @@ const s = StyleSheet.create({
   // Truck Card
   truckCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 14,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingTop: 12,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     gap: 10,
@@ -1668,6 +1618,39 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
+  },
+  truckIdentity: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  truckIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    backgroundColor: '#ECF2FE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  truckIdentityText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  truckPlate: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#17233B',
+  },
+  truckStatus: {
+    maxWidth: '40%',
+    flexShrink: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 7,
   },
   plateBadge: {
     flexDirection: 'row',
@@ -1696,20 +1679,6 @@ const s = StyleSheet.create({
     fontWeight: '800',
     color: '#0F172A',
     letterSpacing: 0.5,
-  },
-  verifiedTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#DCFCE7',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  verifiedTagText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#166534',
   },
   statusTag: {
     paddingHorizontal: 8,
@@ -1748,11 +1717,28 @@ const s = StyleSheet.create({
     marginTop: 2,
   },
 
-  // Dosing Row
-  dosingRow: {
+  truckMetrics: {
     flexDirection: 'row',
-    alignItems: 'center',
     gap: 6,
+    paddingTop: 4,
+  },
+  truckMetric: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  truckMetricLabel: {
+    fontSize: 11,
+    color: '#536784',
+  },
+  truckMetricValue: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#17233B',
+    fontVariant: ['tabular-nums'],
+  },
+  negativeBalance: {
+    color: '#B42332',
   },
   dosingText: {
     fontSize: 11.5,
@@ -1765,36 +1751,49 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-    paddingTop: 8,
+    borderTopColor: '#E6ECF5',
+    gap: 8,
+    paddingVertical: 9,
   },
   evidenceBtn: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#EFF6FF',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 6,
+    justifyContent: 'center',
+    gap: 5,
+    minHeight: 44,
+    paddingHorizontal: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#BBCBFC',
+    backgroundColor: '#EEF3FF',
   },
   evidenceBtnText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#1A56DB',
+    color: '#24479C',
+    flexShrink: 1,
+    textAlign: 'center',
   },
   logBtnOnCard: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#1A56DB',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 6,
+    justifyContent: 'center',
+    gap: 5,
+    minHeight: 44,
+    paddingHorizontal: 7,
+    borderRadius: 10,
+    backgroundColor: colors.primary,
   },
   logBtnOnCardText: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 11.5,
+    fontSize: 12,
+    flexShrink: 1,
+    textAlign: 'center',
   },
 
   // Modals Overlay & Sheets
@@ -1814,7 +1813,6 @@ const s = StyleSheet.create({
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     maxHeight: '88%',
-    paddingBottom: 20,
   },
   formModalCard: {
     backgroundColor: '#FFFFFF',
@@ -1827,7 +1825,6 @@ const s = StyleSheet.create({
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     maxHeight: '80%',
-    paddingBottom: 20,
   },
 
   modalHeader: {

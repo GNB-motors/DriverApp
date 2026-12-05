@@ -50,9 +50,11 @@ import FleetMap from '../components/FleetMap';
 import LiveFleetMap from '../components/LiveFleetMap';
 import VehicleLiveActions from '../components/VehicleLiveActions';
 import SupportCaricature from '../components/SupportCaricature';
+import { SUPPORT_CONTACTS, callSupportContact, messageSupportContact } from '../../services/supportContacts';
 import { CardListSkeleton } from '../components/SkeletonLoader';
 import { OnboardingEmptyCard } from '../components/OnboardingEmptyCard';
-import { ALERT_TITLES } from '../services/alertMetadata';
+import PartialStarRating from '../components/PartialStarRating';
+import EntityDocumentsSection, { TruckPapersBottomSheet } from '../components/EntityDocumentsSection';
 import { recentTrips, tripDetail } from '../services/tripSummary';
 import { istDay } from '../services/ownerReport';
 import { MenuRow } from './DriverScreens';
@@ -337,10 +339,15 @@ export function ManagerLive({ navigation }) {
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const mapRef = useRef(null);
   const carouselRef = useRef(null);
+  const carouselScroll = useRef({ offset: 0, timer: null, dragging: false });
+  const listScrollOffset = useRef(0);
+  const { current: scroll } = carouselScroll;
   const { data, loading, branchId } = useManagerData();
-  const [filter, setFilter] = useState('moving');
+  const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState(null);
+  const searchQuery = search.trim().toLowerCase();
+  const [cardId, setCardId] = useState(null);
+  const [focusedId, setFocusedId] = useState(null);
   const [sheetExpanded, setSheetExpanded] = useState(false);
   const [safetyTarget, setSafetyTarget] = useState(null);
   const [mapLayout, setMapLayout] = useState({ width: 0, height: 0 });
@@ -364,33 +371,61 @@ export function ManagerLive({ navigation }) {
     return { all: allVehicles.length, moving, idling, stopped, offline };
   }, [allVehicles]);
 
-  const vehicles = useMemo(() => {
-    const q = search.trim().toLowerCase();
+  const matchingVehicles = useMemo(() => {
+    if (!searchQuery) return allVehicles;
     return allVehicles.filter((v) => {
-      const matchStatus = filter === 'all' ? true : v.status === filter;
       const drv = driversById[String(v.driverId)] || driversById[`veh:${v.id}`];
-      const matchQuery =
-        !q ||
-        `${v.plate || ''} ${v.model || ''} ${drv?.name || ''} ${v.location || ''}`
-          .toLowerCase()
-          .includes(q);
-      return matchStatus && matchQuery;
+      return `${v.plate || ''} ${v.model || ''} ${drv?.name || ''} ${v.location || ''}`
+        .toLowerCase()
+        .includes(searchQuery);
     });
-  }, [allVehicles, filter, search, driversById]);
+  }, [allVehicles, searchQuery, driversById]);
+  const vehicles = useMemo(
+    () => filter === 'all' ? matchingVehicles : matchingVehicles.filter((v) => v.status === filter),
+    [matchingVehicles, filter],
+  );
+
+  const mapVehicles = useMemo(
+    () => vehicles.filter((v) => {
+      const { latitude, longitude } = v.coordinates || {};
+      return Number.isFinite(latitude) && Number.isFinite(longitude) &&
+        Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 &&
+        (Math.abs(latitude) > 0.001 || Math.abs(longitude) > 0.001);
+    }),
+    [vehicles],
+  );
+
+  const resetCard = () => {
+    clearTimeout(scroll.timer);
+    scroll.dragging = false;
+    setCardId(null);
+    setFocusedId(null);
+  };
+
+  const changeFilter = (status) => {
+    if (status === filter) return;
+    resetCard();
+    setFilter(status);
+  };
+
+  const changeSearch = (text) => {
+    if (text.trim().toLowerCase() !== searchQuery) resetCard();
+    setSearch(text);
+  };
 
   useEffect(() => {
-    if (vehicles.length > 0 && !vehicles.some((v) => v.id === selectedId)) {
-      setSelectedId(vehicles[0].id);
-    } else if (vehicles.length === 0) {
-      setSelectedId(null);
-    }
-  }, [vehicles, selectedId]);
+    if (cardId != null && !vehicles.some((v) => v.id === cardId)) setCardId(null);
+    if (focusedId != null && !mapVehicles.some((v) => v.id === focusedId)) setFocusedId(null);
+  }, [cardId, focusedId, mapVehicles, vehicles]);
 
   const selectVehicle = useCallback((v) => {
-    if (!v) return;
-    setSelectedId(v.id);
-    if (v.coordinates) mapRef.current?.focus(v);
-  }, []);
+    clearTimeout(scroll.timer);
+    setCardId(v.id);
+    const located = mapVehicles.find((vehicle) => vehicle.id === v.id);
+    setFocusedId(located ? v.id : null);
+    if (located) mapRef.current?.focus(located, { closeUp: true });
+    else mapRef.current?.showFleet();
+  }, [mapVehicles, scroll]);
 
   const handleCallDriver = (v, drv) => {
     const phone = drv?.mobileNumber || drv?.phone;
@@ -430,86 +465,94 @@ export function ManagerLive({ navigation }) {
     return { dot: R.subtle, fg: R.muted, big: formatShortTime(v.updatedAt) || 'Offline', state: 'Offline' };
   };
 
-  const mapVehicles = useMemo(
-    () =>
-      vehicles.filter(
-        (v) =>
-          v.coordinates &&
-          Number.isFinite(v.coordinates.latitude) &&
-          Number.isFinite(v.coordinates.longitude) &&
-          (Math.abs(v.coordinates.latitude) > 0.001 ||
-            Math.abs(v.coordinates.longitude) > 0.001),
-      ),
-    [vehicles],
-  );
-
-  const carouselCardWidth = useMemo(() => {
-    const maxW = Math.min(windowWidth, 640);
-    return Math.max(250, maxW - (vehicles.length > 1 ? 44 : 28));
-  }, [windowWidth, vehicles.length]);
-
+  const carouselWidth = Math.min(windowWidth, 640);
+  const carouselCardWidth = carouselWidth - (vehicles.length > 1 ? 44 : 28);
   const carouselSnap = carouselCardWidth + 10;
 
-  const selectedIndex = useMemo(() => {
-    if (!vehicles.length) return 0;
-    const idx = vehicles.findIndex((v) => v.id === selectedId);
-    return idx >= 0 ? idx : 0;
-  }, [vehicles, selectedId]);
+  const cardIndex = Math.max(0, vehicles.findIndex((v) => v.id === cardId));
+  const activeCardId = vehicles[cardIndex]?.id;
 
+  useEffect(() => () => clearTimeout(scroll.timer), [scroll]);
   useEffect(() => {
-    if (!sheetExpanded && vehicles.length > 1 && selectedIndex >= 0 && carouselRef.current) {
-      try {
-        carouselRef.current.scrollToIndex({ index: selectedIndex, animated: true });
-      } catch {
-        // Ignore out-of-range index on quick filter switch
-      }
+    if (sheetExpanded || !carouselRef.current) return;
+    const offset = cardIndex * carouselSnap;
+    if (Math.abs(scroll.offset - offset) > 2) {
+      clearTimeout(scroll.timer);
+      scroll.offset = offset;
+      carouselRef.current.scrollToOffset({ offset, animated: false });
     }
-  }, [selectedIndex, sheetExpanded, vehicles.length]);
+  }, [cardIndex, carouselSnap, filter, scroll, searchQuery, sheetExpanded, vehicles.length]);
+
+  const finishCarouselScroll = (offset = scroll.offset) => {
+    clearTimeout(scroll.timer);
+    scroll.offset = offset;
+    const index = Math.max(0, Math.min(vehicles.length - 1, Math.round(offset / carouselSnap)));
+    const target = vehicles[index];
+    if (target && target.id !== activeCardId) selectVehicle(target);
+  };
+
+  const scheduleCarouselFocus = () => {
+    clearTimeout(scroll.timer);
+    // Short drags and web scrolling may end without a momentum event.
+    scroll.timer = setTimeout(finishCarouselScroll, 160);
+  };
+
+  const showSheetView = useCallback((expanded) => {
+    if (sheetExpanded === expanded) return;
+    clearTimeout(scroll.timer);
+    scroll.dragging = false;
+    if (expanded) {
+      scroll.offset = 0;
+      listScrollOffset.current = 0;
+    }
+    setSheetExpanded(expanded);
+  }, [scroll, sheetExpanded]);
 
   const sheetPanResponder = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gs) =>
-          Math.abs(gs.dy) > 10 && Math.abs(gs.dy) > Math.abs(gs.dx),
+        onMoveShouldSetPanResponderCapture: (_, gs) =>
+          Math.abs(gs.dy) > Math.max(10, Math.abs(gs.dx)) &&
+          (sheetExpanded ? gs.dy > 0 : gs.dy < 0),
         onPanResponderRelease: (_, gs) => {
-          if (gs.dy < -24 || gs.vy < -0.35) {
-            setSheetExpanded(true);
-          } else if (gs.dy > 24 || gs.vy > 0.35) {
-            setSheetExpanded(false);
+          if (!sheetExpanded && (gs.dy < -24 || gs.vy < -0.35)) {
+            showSheetView(true);
+          } else if (sheetExpanded && (gs.dy > 24 || gs.vy > 0.35)) {
+            showSheetView(false);
           }
         },
       }),
-    [],
+    [sheetExpanded, showSheetView],
   );
+  const sheetBodyGestures = {
+    ...sheetPanResponder.panHandlers,
+    onMoveShouldSetResponderCapture: (event) =>
+      (!sheetExpanded || listScrollOffset.current <= 1) &&
+      sheetPanResponder.panHandlers.onMoveShouldSetResponderCapture(event),
+  };
 
   const compactSheetHeight = Math.min(
-    (vehicles.length ? 284 : 230) + insets.bottom,
-    Math.round(windowHeight * (vehicles.length ? 0.64 : 0.34)),
+    (vehicles.length ? 304 : 256) + insets.bottom,
+    Math.round(windowHeight * (vehicles.length ? 0.64 : 0.48)),
   );
   const expandedSheetHeight = Math.min(
-    430 + insets.bottom,
-    Math.round(windowHeight * 0.58),
+    540 + insets.bottom,
+    Math.round(windowHeight * 0.66),
   );
   const sheetHeight = sheetExpanded ? expandedSheetHeight : compactSheetHeight;
   const hasFleetZero = !loading && Boolean(data) && allVehicles.length === 0;
   const activeSheetHeight = hasFleetZero && !sheetExpanded
     ? Math.min(300 + insets.bottom, Math.round(windowHeight * 0.45))
     : sheetHeight;
-
-  useEffect(() => {
-    if (mapLayout.height > 0 && mapVehicles.length > 0) {
-      const timer = setTimeout(() => mapRef.current?.showFleet(), 150);
-      return () => clearTimeout(timer);
-    }
-    return undefined;
-  }, [mapLayout.height, mapVehicles.length]);
+  const mapTopInset = Math.min(insets.top + 104, Math.round(mapLayout.height * 0.28));
+  const mapBottomInset = Math.max(0, Math.min(activeSheetHeight + 12, mapLayout.height - mapTopInset - 96));
 
   const filterChips = [
+    { value: 'all', label: `All ${counts.all}` },
     { value: 'moving', label: `Moving ${counts.moving}`, dotColor: '#0C9F41' },
     { value: 'idling', label: `Idling ${counts.idling}`, dotColor: '#F97316' },
     { value: 'stopped', label: `Stopped ${counts.stopped}`, dotColor: '#9333EA' },
     { value: 'offline', label: `Offline ${counts.offline}`, dotColor: '#9CA3AF' },
-    { value: 'all', label: `All ${counts.all}` },
   ];
 
   const filterCountTitle =
@@ -536,6 +579,8 @@ export function ManagerLive({ navigation }) {
       >
         <Pressable
           onPress={() => selectVehicle(v)}
+          accessibilityRole="button"
+          accessibilityLabel={`Show ${v.plate} on map`}
           style={s.liveTruckMainRow}
         >
           <View style={[s.truckCircle, { backgroundColor: meta.dot }]}>
@@ -571,7 +616,7 @@ export function ManagerLive({ navigation }) {
           ) : null}
         </Pressable>
 
-        {isSelected && (
+        {(compact || isSelected) && (
           <View style={s.liveTruckRouteActions}>
             <VehicleLiveActions key={`${branchId}:${v.id}`} vehicle={v} navigation={navigation} />
           </View>
@@ -619,11 +664,12 @@ export function ManagerLive({ navigation }) {
           <LiveFleetMap
             ref={mapRef}
             vehicles={mapVehicles}
-            selectedId={selectedId}
+            selectedId={focusedId}
+            overviewKey={`${branchId}:${filter}:${searchQuery}:${sheetExpanded}`}
             onSelectVehicle={selectVehicle}
-            onClearSelection={() => setSelectedId(null)}
-            topInset={Math.min(insets.top + 104, Math.round(mapLayout.height * 0.28))}
-            bottomInset={Math.min(activeSheetHeight + 12, Math.round(mapLayout.height * 0.42))}
+            onClearSelection={() => setFocusedId(null)}
+            topInset={mapTopInset}
+            bottomInset={mapBottomInset}
           />
         ) : null}
       </View>
@@ -645,13 +691,13 @@ export function ManagerLive({ navigation }) {
             <Ionicons name="search-outline" size={18} color={R.muted} />
             <TextInput
               value={search}
-              onChangeText={setSearch}
+              onChangeText={changeSearch}
               placeholder="Find a truck or driver"
               placeholderTextColor={R.subtle}
               style={s.liveSearchInput}
             />
             {search ? (
-              <Pressable onPress={() => setSearch('')} hitSlop={8}>
+              <Pressable onPress={() => changeSearch('')} hitSlop={8}>
                 <Ionicons name="close-circle" size={18} color={R.subtle} />
               </Pressable>
             ) : null}
@@ -661,7 +707,7 @@ export function ManagerLive({ navigation }) {
         <PillFilterRow
           options={filterChips}
           value={filter}
-          onChange={setFilter}
+          onChange={changeFilter}
         />
 
         {loading && !data ? (
@@ -688,9 +734,13 @@ export function ManagerLive({ navigation }) {
       >
         {mapVehicles.length > 0 ? (
           <Pressable
-            onPress={() => mapRef.current?.showFleet()}
+            onPress={() => {
+              clearTimeout(scroll.timer);
+              setFocusedId(null);
+              mapRef.current?.showFleet();
+            }}
             accessibilityRole="button"
-            accessibilityLabel="Show all trucks on map"
+            accessibilityLabel="Fit matching trucks on map"
             style={s.fitFleetBtn}
           >
             <Ionicons name="locate-outline" size={16} color={R.blue} />
@@ -721,140 +771,164 @@ export function ManagerLive({ navigation }) {
       >
         <View {...sheetPanResponder.panHandlers}>
           <Pressable
-            onPress={() => setSheetExpanded((v) => !v)}
+            onPress={() => showSheetView(!sheetExpanded)}
             accessibilityRole="button"
-            accessibilityLabel={sheetExpanded ? 'Show map' : 'Show all trucks'}
+            accessibilityLabel={sheetExpanded ? 'Collapse truck list' : 'Expand truck list'}
+            accessibilityState={{ expanded: sheetExpanded }}
+            style={s.sheetHandle}
           >
-            <View style={s.sheetHandle} />
-            <View style={s.liveSheetHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <AppText variant="h3" weight="extrabold" color={R.ink}>
-                  {filterCountTitle}
-                </AppText>
-                {!sheetExpanded && vehicles.length > 1 ? (
-                  <View style={s.swipeIndexPill}>
-                    <AppText variant="caption" weight="bold" color={R.blue}>
-                      {selectedIndex + 1} / {vehicles.length} · Swipe
-                    </AppText>
-                  </View>
-                ) : (
-                  <AppText variant="caption" color={R.muted}>
-                    · Live 30s
-                  </AppText>
-                )}
-              </View>
-              <View style={s.sheetToggleChip}>
-                <Ionicons
-                  name={sheetExpanded ? 'chevron-down' : 'chevron-up'}
-                  size={14}
-                  color={R.blue}
-                />
-                <AppText variant="caption" weight="bold" color={R.blue}>
-                  {sheetExpanded ? 'Show map' : vehicles.length > 1 ? 'List' : 'Details'}
-                </AppText>
-              </View>
-            </View>
+            <Ionicons name={sheetExpanded ? 'chevron-down' : 'chevron-up'} size={20} color={R.muted} />
           </Pressable>
+          <View style={s.liveSheetHeader}>
+            <View style={s.liveSheetTitle}>
+              <AppText variant="h3" weight="extrabold" color={R.ink}>{filterCountTitle}</AppText>
+              {!sheetExpanded && vehicles.length > 1 ? (
+                <AppText variant="caption" color={R.muted}>
+                  {cardIndex + 1} of {vehicles.length}
+                  {!focusedId && mapVehicles.some((v) => v.id === activeCardId) ? ' · Tap to focus' : ''}
+                </AppText>
+              ) : null}
+            </View>
+            <View style={s.sheetViewSwitch}>
+              {[
+                { label: 'Cards', icon: 'albums-outline', expanded: false },
+                { label: 'List', icon: 'list-outline', expanded: true },
+              ].map(({ label, icon, expanded }) => {
+                const active = sheetExpanded === expanded;
+                const color = active ? R.blue : R.muted;
+                return (
+                  <Pressable
+                    key={label}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Show truck ${label.toLowerCase()}`}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => showSheetView(expanded)}
+                    style={[s.sheetViewOption, active && s.sheetViewOptionActive]}
+                  >
+                    <Ionicons name={icon} size={16} color={color} />
+                    <AppText variant="caption" weight="bold" color={color}>{label}</AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
         </View>
 
-        {sheetExpanded ? (
-          <ScrollView
-            style={{ flex: 1 }}
-            contentContainerStyle={s.liveSheetList}
-            showsVerticalScrollIndicator={false}
-          >
-            {loading && !data ? (
-              <CardListSkeleton count={3} />
-            ) : vehicles.length === 0 ? (
-              <View style={s.emptyCard}>
-                <AppText variant="body" weight="bold" color={R.ink}>
-                  {filter === 'moving' && allVehicles.length > 0
-                    ? 'No moving trucks right now'
-                    : 'No trucks match'}
-                </AppText>
-                <AppText variant="small" color={R.muted} center>
-                  {filter === 'moving' && allVehicles.length > 0
-                    ? 'Switch to Idling, Stopped, or view all trucks.'
-                    : 'Change filter or search query to see trucks.'}
-                </AppText>
-                {filter !== 'all' && allVehicles.length > 0 ? (
-                  <Pressable onPress={() => setFilter('all')} style={s.showAllFallbackBtn}>
-                    <AppText variant="small" weight="bold" color={R.blue}>
-                      Show all ({allVehicles.length})
-                    </AppText>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : (
-              vehicles.map((v) => renderTruckRow(v, v.id === selectedId))
-            )}
-          </ScrollView>
-        ) : (
-          <View style={s.liveCarouselWrap}>
-            {loading && !data ? (
-              <View style={{ paddingHorizontal: 14 }}>
-                <CardListSkeleton count={1} />
-              </View>
-            ) : hasFleetZero ? (
-              <View style={{ paddingHorizontal: 12 }}>
-                <OnboardingEmptyCard
-                  compact
-                  navigation={navigation}
-                  missingTrucks
-                  missingDrivers={(data?.drivers || []).length === 0}
-                />
-              </View>
-            ) : vehicles.length === 0 ? (
-              <View style={{ paddingHorizontal: 14 }}>
-                <View style={s.liveCompactEmptyRow}>
-                  <AppText variant="small" weight="semibold" color={R.muted} style={{ flex: 1 }}>
-                    {filter === 'moving'
+        <View {...sheetBodyGestures} style={s.liveSheetBody}>
+          {sheetExpanded ? (
+            <ScrollView
+              style={{ flex: 1 }}
+              contentContainerStyle={s.liveSheetList}
+              showsVerticalScrollIndicator={false}
+              onScroll={(event) => { listScrollOffset.current = event.nativeEvent.contentOffset.y; }}
+              scrollEventThrottle={16}
+              bounces={false}
+            >
+              {loading && !data ? (
+                <CardListSkeleton count={3} />
+              ) : vehicles.length === 0 ? (
+                <View style={s.emptyCard}>
+                  <AppText variant="body" weight="bold" color={R.ink}>
+                    {filter === 'moving' && allVehicles.length > 0
                       ? 'No moving trucks right now'
-                      : `No ${filter === 'all' ? '' : `${filter} `}trucks match`}
+                      : 'No trucks match'}
+                  </AppText>
+                  <AppText variant="small" color={R.muted} center>
+                    {filter === 'moving' && allVehicles.length > 0
+                      ? 'Switch to Idling, Stopped, or view all trucks.'
+                      : 'Change filter or search query to see trucks.'}
                   </AppText>
                   {filter !== 'all' && allVehicles.length > 0 ? (
-                    <Pressable onPress={() => setFilter('all')} style={s.showAllFallbackBtn}>
-                      <AppText variant="caption" weight="bold" color={R.blue}>
+                    <Pressable onPress={() => changeFilter('all')} style={s.showAllFallbackBtn}>
+                      <AppText variant="small" weight="bold" color={R.blue}>
                         Show all ({allVehicles.length})
                       </AppText>
                     </Pressable>
                   ) : null}
                 </View>
-              </View>
-            ) : (
-              <FlatList
-                ref={carouselRef}
-                data={vehicles}
-                extraData={selectedId}
-                keyExtractor={(item, idx) => String(item.id || item.plate || idx)}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                snapToInterval={carouselSnap}
-                snapToAlignment="start"
-                decelerationRate="fast"
-                contentContainerStyle={{ paddingHorizontal: 14, gap: 10 }}
-                getItemLayout={(_, index) => ({
-                  length: carouselSnap,
-                  offset: carouselSnap * index,
-                  index,
-                })}
-                onScrollToIndexFailed={() => {}}
-                onMomentumScrollEnd={(e) => {
-                  const idx = Math.round(e.nativeEvent.contentOffset.x / carouselSnap);
-                  const target = vehicles[idx];
-                  if (target && target.id !== selectedId) {
-                    selectVehicle(target);
-                  }
-                }}
-                renderItem={({ item }) => (
-                  <View style={{ width: carouselCardWidth }}>
-                    {renderTruckRow(item, item.id === selectedId, true)}
+              ) : (
+                vehicles.map((v) => renderTruckRow(v, v.id === activeCardId))
+              )}
+            </ScrollView>
+          ) : (
+            <View style={[s.liveCarouselWrap, { width: carouselWidth }]}>
+              {loading && !data ? (
+                <View style={{ paddingHorizontal: 14 }}>
+                  <CardListSkeleton count={1} />
+                </View>
+              ) : hasFleetZero ? (
+                <View style={{ paddingHorizontal: 12 }}>
+                  <OnboardingEmptyCard
+                    compact
+                    navigation={navigation}
+                    missingTrucks
+                    missingDrivers={(data?.drivers || []).length === 0}
+                  />
+                </View>
+              ) : vehicles.length === 0 ? (
+                <View style={{ paddingHorizontal: 14 }}>
+                  <View style={s.liveCompactEmptyRow}>
+                    <AppText variant="small" weight="semibold" color={R.muted} style={{ flex: 1 }}>
+                      {filter === 'moving'
+                        ? 'No moving trucks right now'
+                        : `No ${filter === 'all' ? '' : `${filter} `}trucks match`}
+                    </AppText>
+                    {filter !== 'all' && allVehicles.length > 0 ? (
+                      <Pressable onPress={() => changeFilter('all')} style={s.showAllFallbackBtn}>
+                        <AppText variant="caption" weight="bold" color={R.blue}>
+                          Show all ({allVehicles.length})
+                        </AppText>
+                      </Pressable>
+                    ) : null}
                   </View>
-                )}
-              />
-            )}
-          </View>
-        )}
+                </View>
+              ) : (
+                <FlatList
+                  ref={carouselRef}
+                  data={vehicles}
+                  extraData={activeCardId}
+                  keyExtractor={(item, idx) => String(item.id || item.plate || idx)}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  pagingEnabled={Platform.OS === 'web'}
+                  style={Platform.OS === 'web' ? { scrollPaddingLeft: 14 } : undefined}
+                  snapToInterval={carouselSnap}
+                  snapToAlignment="start"
+                  initialScrollIndex={cardIndex > 0 ? cardIndex : undefined}
+                  decelerationRate="fast"
+                  contentContainerStyle={{ paddingLeft: 14, paddingRight: vehicles.length > 1 ? 30 : 14, gap: 10 }}
+                  getItemLayout={(_, index) => ({
+                    length: carouselSnap,
+                    offset: carouselSnap * index,
+                    index,
+                  })}
+                  scrollEventThrottle={16}
+                  onScrollBeginDrag={() => {
+                    scroll.dragging = true;
+                    clearTimeout(scroll.timer);
+                  }}
+                  onScroll={(event) => {
+                    scroll.offset = event.nativeEvent.contentOffset.x;
+                    if (!scroll.dragging) scheduleCarouselFocus();
+                  }}
+                  onScrollEndDrag={() => {
+                    scroll.dragging = false;
+                    scheduleCarouselFocus();
+                  }}
+                  onMomentumScrollEnd={(event) => {
+                    scroll.dragging = false;
+                    finishCarouselScroll(event.nativeEvent.contentOffset.x);
+                  }}
+                  renderItem={({ item }) => (
+                    <View style={{ width: carouselCardWidth }}>
+                      {renderTruckRow(item, item.id === activeCardId, true)}
+                    </View>
+                  )}
+                />
+              )}
+            </View>
+          )}
+        </View>
       </View>
 
       <DrivingSafetySheet
@@ -873,8 +947,51 @@ export function ManagerLive({ navigation }) {
 }
 
 export function Fleet({ navigation }) {
-  const { data, loading } = useManagerData();
+  const { data, loading, service, branchId } = useManagerData();
+  const { enableNotifications } = useAuth();
   const [search, setSearch] = useState('');
+  const [paperData, setPaperData] = useState(null);
+  const [parkingData, setParkingData] = useState(null);
+  const parkingRevision = useRef(0);
+  useFocusEffect(useCallback(() => {
+    if (!service) return;
+    let active = true;
+    const revision = parkingRevision.current;
+    service.listParkingAlarms()
+      .then((ids) => {
+        if (active && revision === parkingRevision.current) setParkingData({ service, ids: new Set(ids) });
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [service]));
+  const parkingIds = parkingData?.service === service ? parkingData?.ids : null;
+  const setParking = async (vehicleId, enabled) => {
+    if (enabled && Platform.OS !== 'web' && !(await enableNotifications?.())) {
+      throw new Error('Enable notifications on this phone to receive parking alerts.');
+    }
+    parkingRevision.current += 1;
+    const armed = await service.setParkingAlarm(vehicleId, enabled);
+    setParkingData((current) => {
+      if (current?.service !== service) return current;
+      const ids = new Set(current.ids);
+      if (armed) ids.add(vehicleId);
+      else ids.delete(vehicleId);
+      return { service, ids };
+    });
+  };
+  useFocusEffect(useCallback(() => {
+    if (!service) return;
+    let active = true;
+    service.listFleetPaperDigests(branchId)
+      .then((digests) => {
+        if (active) setPaperData({ service, branchId, digests });
+      })
+      .catch(() => {
+        if (active) setPaperData({ service, branchId, digests: null });
+      });
+    return () => { active = false; };
+  }, [service, branchId]));
+  const currentPaperData = paperData && paperData.service === service && paperData.branchId === branchId ? paperData : null;
   const vehicles =
     data?.vehicles.filter((v) =>
       `${v.plate} ${v.model}`.toLowerCase().includes(search.trim().toLowerCase()),
@@ -899,6 +1016,10 @@ export function Fleet({ navigation }) {
         <VehicleRow
           key={v.id}
           vehicle={v}
+          paperDigest={currentPaperData?.digests?.get(v.id)}
+          paperPending={Boolean(service && !currentPaperData)}
+          parkingAlarm={parkingIds?.has(v.id) ?? false}
+          onParkingAlarmChange={parkingIds && /^[a-f0-9]{24}$/i.test(v.id) ? (enabled) => setParking(v.id, enabled) : undefined}
           onPress={() => navigation.navigate('Vehicle detail', { id: v.id })}
         />
       ))}
@@ -924,7 +1045,8 @@ export function Fleet({ navigation }) {
  */
 export function VehicleDetail({ navigation, route }) {
   const insets = useSafeAreaInsets();
-  const { data, service, branchId } = useManagerData();
+  const { token } = useAuth();
+  const { data, service, branchId, refresh } = useManagerData();
   const paramId = route.params?.id || route.params?.vehicleId;
   const rawPlate = route.params?.plate || route.params?.registrationNumber || '';
   const paramPlate = String(rawPlate).replace(/^position:/i, '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
@@ -956,6 +1078,7 @@ export function VehicleDetail({ navigation, route }) {
 
   const [activeCards, setActiveCards] = useState([]);
   const [safetyOpen, setSafetyOpen] = useState(false);
+  const [papersOpen, setPapersOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -1067,19 +1190,21 @@ export function VehicleDetail({ navigation, route }) {
               </Pressable>
             ) : null}
 
-            {/* R07 Map + Speed Hero Card */}
-            <View
-              style={[
-                s.truckHeroCard,
-                { borderColor: isMoving ? R.greenStroke : R.border },
-              ]}
-            >
+            {/* R07 Expanded Map + Truck Summary Hero Card */}
+            <View style={s.truckHeroCard}>
               {vehicle.coordinates ? (
                 <View style={s.truckMapBox}>
-                  <FleetMap vehicles={[vehicle]} style={{ height: 112 }} />
+                  <FleetMap
+                    vehicles={[vehicle]}
+                    roadPreview
+                    caption={false}
+                    style={{ borderRadius: 0 }}
+                    mapStyle={{ width: '100%', height: 230 }}
+                  />
                   {vehicle.location ? (
                     <View style={s.mapLocationPill}>
-                      <AppText variant="caption" weight="bold" color={R.ink} numberOfLines={1}>
+                      <Ionicons name="location" size={13} color={R.blue} />
+                      <AppText variant="caption" weight="bold" color={R.ink} numberOfLines={1} style={{ flexShrink: 1 }}>
                         {vehicle.location}
                       </AppText>
                     </View>
@@ -1090,12 +1215,24 @@ export function VehicleDetail({ navigation, route }) {
                   <View
                     style={[
                       s.truckFallbackDot,
-                      { backgroundColor: isMoving ? R.green : R.amber },
+                      {
+                        backgroundColor: isMoving
+                          ? R.green
+                          : vehicle.status === 'idling'
+                            ? R.amber
+                            : vehicle.status === 'stopped'
+                              ? '#8B5CF6'
+                              : R.subtle,
+                      },
                     ]}
                   />
+                  <AppText variant="small" weight="semibold" color={R.muted} style={{ marginTop: 8 }}>
+                    GPS location unavailable
+                  </AppText>
                   {vehicle.location ? (
                     <View style={s.mapLocationPill}>
-                      <AppText variant="caption" weight="bold" color={R.ink} numberOfLines={1}>
+                      <Ionicons name="location" size={13} color={R.blue} />
+                      <AppText variant="caption" weight="bold" color={R.ink} numberOfLines={1} style={{ flexShrink: 1 }}>
                         {vehicle.location}
                       </AppText>
                     </View>
@@ -1104,30 +1241,45 @@ export function VehicleDetail({ navigation, route }) {
               )}
 
               <View style={s.truckHeroBody}>
-                <View>
-                  <AppText
-                    variant="h1"
-                    weight="extrabold"
-                    color={isMoving ? R.greenInk : vehicle.status === 'offline' ? R.muted : R.amberInk}
-                    style={s.truckSpeedBig}
-                  >
-                    {isMoving
-                      ? `${speedVal} km/h`
-                      : vehicle.status === 'offline'
-                        ? 'Offline'
-                        : vehicle.status === 'idling'
-                          ? 'Idling'
-                          : 'Stopped'}
+                <View style={{ flex: 1, gap: 4 }}>
+                  <View style={s.statusChipRow}>
+                    <View
+                      style={[
+                        s.statusDot8,
+                        {
+                          backgroundColor: isMoving
+                            ? R.green
+                            : vehicle.status === 'idling'
+                              ? R.amber
+                              : vehicle.status === 'stopped'
+                                ? '#8B5CF6'
+                                : R.subtle,
+                        },
+                      ]}
+                    />
+                    <AppText variant="caption" weight="bold" color={R.muted}>
+                      {isMoving
+                        ? 'Moving'
+                        : vehicle.status === 'offline'
+                          ? 'Offline'
+                          : vehicle.status === 'idling'
+                            ? 'Idling'
+                            : 'Stopped'}
+                    </AppText>
+                  </View>
+                  <AppText variant="h1" weight="extrabold" color={R.ink} style={s.truckSpeedBig}>
+                    {isMoving ? `${speedVal} km/h` : vehicle.status === 'offline' ? 'Offline' : vehicle.status === 'idling' ? 'Idling' : 'Stopped'}
                   </AppText>
-                  <AppText variant="small" weight="semibold" color={R.ink}>
-                    {isMoving ? 'moving' : vehicle.model || 'Status'}
+                  <AppText variant="small" weight="medium" color={R.muted} numberOfLines={1}>
+                    {vehicle.model || vehicle.make || 'Commercial Vehicle'}
                   </AppText>
                 </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <AppText variant="caption" color={R.muted}>
+
+                <View style={s.todayMetricPill}>
+                  <AppText variant="caption" weight="semibold" color={R.muted}>
                     Today
                   </AppText>
-                  <AppText variant="body" weight="extrabold" color={R.ink}>
+                  <AppText variant="h3" weight="extrabold" color={R.blueDark}>
                     {vehicle.todayKm != null ? `${Math.round(vehicle.todayKm)} km` : '—'}
                   </AppText>
                 </View>
@@ -1191,15 +1343,15 @@ export function VehicleDetail({ navigation, route }) {
                 style={s.driverLinkCard}
               >
                 <View style={s.driverLinkLeft}>
-                  <View style={s.avatarSmall}>
-                    <Ionicons name="person-add-outline" size={18} color={R.blue} />
+                  <View style={[s.avatarSmall, { backgroundColor: R.neutralTint }]}>
+                    <Ionicons name="person-add-outline" size={18} color={R.muted} />
                   </View>
                   <View>
                     <AppText variant="body" weight="bold" color={R.ink}>
-                      No driver linked
+                      No driver assigned
                     </AppText>
                     <AppText variant="small" color={R.muted}>
-                      Tap to assign a driver
+                      Tap to assign a driver to this truck
                     </AppText>
                   </View>
                 </View>
@@ -1207,7 +1359,11 @@ export function VehicleDetail({ navigation, route }) {
               </Pressable>
             )}
 
-            <VehicleCrewCard navigation={navigation} vehicleId={vehicle.id} />
+            <VehicleCrewCard
+              navigation={navigation}
+              vehicleId={vehicle.id || vehicle._id}
+              registrationNumber={vehicle.plate || vehicle.registrationNumber}
+            />
 
             {/* TODAY Timeline Card (R07) */}
             {todayTimeline.length > 0 ? (
@@ -1253,12 +1409,7 @@ export function VehicleDetail({ navigation, route }) {
               </Pressable>
 
               <Pressable
-                onPress={() =>
-                  navigation.navigate('Fleet documents', {
-                    vehicleId: vehicle.id,
-                    plate: vehicle.plate,
-                  })
-                }
+                onPress={() => setPapersOpen(true)}
                 style={s.quickThreeTile}
               >
                 <Ionicons name="document-text-outline" size={22} color={R.blue} />
@@ -1268,17 +1419,40 @@ export function VehicleDetail({ navigation, route }) {
               </Pressable>
             </View>
 
-              <Pressable
-                onPress={() => navigation.navigate('Truck handover', { vehicleId: vehicle.id })}
-                style={s.handoverLink}
+            <Pressable
+              onPress={() => navigation.navigate('Truck handover', { vehicleId: vehicle.id })}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                driver ? s.detailSecondaryBtn : s.detailPrimaryBtn,
+                pressed && { opacity: 0.88 },
+              ]}
+            >
+              <Ionicons
+                name={driver ? 'swap-horizontal-outline' : 'person-add-outline'}
+                size={18}
+                color={driver ? R.blue : '#FFFFFF'}
+              />
+              <AppText
+                variant="body"
+                weight="bold"
+                color={driver ? R.blue : '#FFFFFF'}
               >
-                <AppText variant="body" weight="bold" color={R.blue}>
-                  Assign / Change Driver
-                </AppText>
-              </Pressable>
+                {driver ? 'Change Driver' : 'Assign Driver'}
+              </AppText>
+            </Pressable>
           </>
         )}
       </ScrollView>
+
+      <TruckPapersBottomSheet
+        visible={papersOpen}
+        vehicle={vehicle}
+        service={service}
+        branchId={branchId}
+        token={token}
+        onClose={() => setPapersOpen(false)}
+        onUpdated={() => refresh?.()}
+      />
 
       <DrivingSafetySheet
         visible={safetyOpen}
@@ -1360,7 +1534,8 @@ export function Drivers({ navigation, route }) {
  */
 export function DriverDetail({ navigation, route }) {
   const insets = useSafeAreaInsets();
-  const { data } = useManagerData();
+  const { token } = useAuth();
+  const { data, service, branchId } = useManagerData();
   const driver = (data?.drivers || []).find(
     (d) => String(d.id) === String(route.params?.id) || String(d._id) === String(route.params?.id),
   );
@@ -1368,6 +1543,41 @@ export function DriverDetail({ navigation, route }) {
   const speedVal = Math.round(vehicle?.speedKmph ?? vehicle?.speed ?? 0);
   const isMoving = vehicle?.status === 'moving' || speedVal > 5;
   const [safetyOpen, setSafetyOpen] = useState(false);
+  const [perfData, setPerfData] = useState(null);
+
+  const driverId = driver?.id || driver?._id || route.params?.id;
+
+  useEffect(() => {
+    let active = true;
+    if (!service?.driverPerformance || !driverId) return () => { active = false; };
+    const to = new Date();
+    const from = new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
+    service
+      .driverPerformance(
+        driverId,
+        { from: from.toISOString(), to: to.toISOString() },
+        branchId === 'all' ? undefined : branchId,
+      )
+      .then((res) => {
+        if (active) setPerfData(res);
+      })
+      .catch(() => {
+        if (active) setPerfData(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [service, driverId, branchId]);
+
+  const drivingScoreRaw =
+    perfData?.dna?.drivingScore?.status === 'insufficient_data'
+      ? null
+      : perfData?.dna?.drivingScore?.value ??
+        perfData?.drivingScore?.value ??
+        (typeof perfData?.drivingScore === 'number' ? perfData.drivingScore : null);
+  const fallbackRating = typeof driver?.rating === 'number' ? driver.rating : null;
+  const ratingValue = drivingScoreRaw != null ? drivingScoreRaw : fallbackRating;
+  const ratingMax = drivingScoreRaw != null ? 100 : 5;
 
   const usedMins = Number.isFinite(driver?.drivingMinutes)
     ? driver.drivingMinutes
@@ -1424,27 +1634,44 @@ export function DriverDetail({ navigation, route }) {
           <Unavailable />
         ) : (
           <>
-            {/* Identity Header Card */}
+            {/* Identity Header Card with Rating Star */}
             <View style={s.driverHeroCard}>
-              <View style={s.avatarLarge}>
-                <AppText variant="h2" weight="extrabold" color={R.blue}>
+              <View style={[s.avatarLarge, !vehicle && { backgroundColor: R.neutralTint }]}>
+                <AppText variant="h2" weight="extrabold" color={vehicle ? R.blue : R.muted}>
                   {getInitials(driver.name)}
                 </AppText>
               </View>
-              <View style={{ flex: 1, gap: 4 }}>
-                <AppText variant="h3" weight="extrabold" color={R.ink} style={{ fontSize: 19 }}>
-                  {driver.name}
-                </AppText>
-                <TonePill
-                  tone={isMoving ? 'green' : vehicle ? 'warn' : 'neutral'}
-                  label={
-                    isMoving
-                      ? `Driving · ${speedVal} km/h`
-                      : vehicle
-                        ? `Resting · ${vehicle.plate}`
-                        : 'No truck linked'
-                  }
-                />
+              <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+                <View style={s.driverNameRatingRow}>
+                  <AppText
+                    variant="h3"
+                    weight="extrabold"
+                    color={R.ink}
+                    style={{ fontSize: 18, flex: 1 }}
+                    numberOfLines={1}
+                  >
+                    {driver.name}
+                  </AppText>
+                  <PartialStarRating score={ratingValue} maxScore={ratingMax} size={15} />
+                </View>
+
+                <View style={s.driverSubMetaRow}>
+                  <TonePill
+                    tone={vehicle ? 'blue' : 'neutral'}
+                    label={
+                      isMoving
+                        ? `Driving · ${speedVal} km/h`
+                        : vehicle
+                          ? `Assigned · ${vehicle.plate}`
+                          : 'No truck assigned'
+                    }
+                  />
+                  {driver.mobileNumber || driver.phone ? (
+                    <AppText variant="caption" weight="semibold" color={R.muted} numberOfLines={1}>
+                      {driver.mobileNumber || driver.phone}
+                    </AppText>
+                  ) : null}
+                </View>
               </View>
             </View>
 
@@ -1454,7 +1681,7 @@ export function DriverDetail({ navigation, route }) {
                 <AppText variant="small" color={R.muted}>
                   Driven today
                 </AppText>
-                <AppText variant="small" weight="bold" color={R.greenInk}>
+                <AppText variant="small" weight="bold" color={R.blue}>
                   {remainingMins != null ? `${formatShortDuration(remainingMins)} left` : driver.state || 'Normal hours'}
                 </AppText>
               </View>
@@ -1538,39 +1765,63 @@ export function DriverDetail({ navigation, route }) {
               </View>
             </View>
 
-            {/* Primary Call Action (R08) */}
-            <View style={s.msgCallRow}>
+            {/* Primary Call + Assign / Change Truck Buttons */}
+            <View style={s.driverActionsRow}>
               <Pressable
                 onPress={callDriver}
                 disabled={!driver.mobileNumber && !driver.phone}
                 accessibilityRole="button"
-                style={[
-                  s.msgPrimaryBtn,
+                style={({ pressed }) => [
+                  s.detailPrimaryBtn,
                   { flex: 1 },
                   !driver.mobileNumber && !driver.phone && { opacity: 0.45 },
+                  pressed && { opacity: 0.88 },
                 ]}
               >
                 <Ionicons name="call-outline" size={18} color="#FFFFFF" />
-                <AppText variant="body" weight="bold" color="#FFFFFF" style={{ fontSize: 16 }}>
-                  Call
+                <AppText variant="body" weight="bold" color="#FFFFFF">
+                  Call Driver
+                </AppText>
+              </Pressable>
+
+              <Pressable
+                onPress={() => navigation.navigate('Truck handover', { driverId: driver.id })}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  s.detailSecondaryBtn,
+                  { flex: 1 },
+                  pressed && { opacity: 0.88 },
+                ]}
+              >
+                <Ionicons
+                  name={vehicle ? 'swap-horizontal-outline' : 'add-circle-outline'}
+                  size={18}
+                  color={R.blue}
+                />
+                <AppText variant="body" weight="bold" color={R.blue} numberOfLines={1}>
+                  {vehicle ? 'Change Truck' : 'Assign Truck'}
                 </AppText>
               </Pressable>
             </View>
 
             {isMoving ? (
               <AppText variant="small" color={R.muted} center>
-                He is driving — call only if urgent.
+                Driver is moving — call only if urgent.
               </AppText>
             ) : null}
 
-            <Pressable
-              onPress={() => navigation.navigate('Truck handover', { driverId: driver.id })}
-              style={s.handoverLink}
-            >
-              <AppText variant="body" weight="bold" color={R.blue}>
-                Assign / Change Truck
-              </AppText>
-            </Pressable>
+            {/* Driver Documents (View + Upload) */}
+            <View style={s.whiteSectionCard}>
+              <EntityDocumentsSection
+                entityType="USER"
+                entityId={driver.id || driver._id}
+                entityLabel={driver.name}
+                service={service}
+                branchId={branchId}
+                token={token}
+                title="Driver Documents"
+              />
+            </View>
           </>
         )}
       </ScrollView>
@@ -1602,259 +1853,7 @@ export function Handover({ navigation }) {
   );
 }
 
-const ALERT_CATEGORY_MAP = {
-  All: '',
-  Speed: 'OVERSPEED',
-  Fuel: 'FUEL_DROP',
-  Idle: 'LONG_IDLE',
-  Papers: 'DOCUMENT_EXPIRY',
-};
-
-/**
- * R04: Alerts
- * - AppTopBar (Brand + Branch Pill + Messages badge)
- * - "Alerts" H1 + PillFilterRow (All, Speed, Fuel, Idle, Papers)
- * - WAITING · N cards w/ inline "Seen" ack button
- * - EARLIER THIS WEEK grouped list card
- */
-export function Alerts({ navigation, route = {} }) {
-  const insets = useSafeAreaInsets();
-  const {
-    service,
-    branchId,
-    setBranchId,
-    selectBranch,
-    branches,
-    canSwitchBranch,
-    mutate,
-  } = useManagerData();
-
-  const [category, setCategory] = useState('All');
-  const [page, setPage] = useState(1);
-  const [storedResult, setResult] = useState(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [ackBusyId, setAckBusyId] = useState(null);
-  const [revision, setRevision] = useState(0);
-  const [branchSheetOpen, setBranchSheetOpen] = useState(false);
-
-  const selectedType = route?.params?.type || ALERT_CATEGORY_MAP[category] || undefined;
-  const search = route?.params?.search || route?.params?.plate || '';
-  const resultScope = `${branchId}:${page}:${selectedType || ''}:${search}`;
-  const result = storedResult?.scope === resultScope ? storedResult : null;
-
-  const currentBranchName =
-    branches.find((b) => String(b.id) === String(branchId))?.name ||
-    (branchId === 'all' ? 'All branches' : 'Selected branch');
-
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      setBusy(true);
-      setError('');
-      const to = new Date();
-      const from = new Date(to.getTime() - 30 * 86400000);
-      const debounce = setTimeout(() => {
-        service
-          .listOwnerAlerts({
-            branchId: branchId === 'all' ? undefined : branchId,
-            page,
-            type: selectedType,
-            vehicle: search.trim() || undefined,
-            from: from.toISOString(),
-            to: to.toISOString(),
-          })
-          .then((value) => {
-            if (active) setResult({ ...value, scope: resultScope });
-          })
-          .catch((failure) => {
-            if (active) setError(failure.message);
-          })
-          .finally(() => {
-            if (active) setBusy(false);
-          });
-      }, 200);
-      return () => {
-        active = false;
-        clearTimeout(debounce);
-      };
-    }, [service, branchId, page, selectedType, search, resultScope, revision]),
-  );
-
-  const waitingAlerts = useMemo(
-    () => (result?.records || []).filter((a) => !a.acknowledged),
-    [result?.records],
-  );
-  const earlierAlerts = useMemo(
-    () => (result?.records || []).filter((a) => !!a.acknowledged),
-    [result?.records],
-  );
-
-  const handleMarkSeen = async (alertItem) => {
-    setAckBusyId(alertItem.id);
-    try {
-      await mutate((svc, bId) => svc.acknowledgeAlert(alertItem.id, { branchId: bId }));
-      setRevision((v) => v + 1);
-    } catch (failure) {
-      Alert.alert('Alert', failure.message || 'Could not acknowledge alert.');
-    } finally {
-      setAckBusyId(null);
-    }
-  };
-
-  return (
-    <View style={s.screen}>
-      <AppTopBar
-        branchName={currentBranchName}
-        canSwitchBranch={canSwitchBranch}
-        onPressBranch={() => setBranchSheetOpen(true)}
-      />
-
-      <ScrollView
-        contentContainerStyle={[
-          s.pageBody,
-          { paddingBottom: TAB_BAR_CLEARANCE + insets.bottom },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        <AppText variant="h1" weight="extrabold" color={R.ink} style={s.pageHeading}>
-          Alerts
-        </AppText>
-
-        <PillFilterRow
-          options={['All', 'Speed', 'Fuel', 'Idle', 'Papers']}
-          value={category}
-          onChange={(val) => {
-            setCategory(val);
-            setPage(1);
-          }}
-        />
-
-        {busy && !result ? (
-          <DataState state="loading" />
-        ) : error ? (
-          <View style={s.errorBanner}>
-            <AppText variant="small" color={R.redInk}>{error}</AppText>
-            <Button label="Retry alerts" onPress={() => setRevision((v) => v + 1)} />
-          </View>
-        ) : result ? (
-          <>
-            {waitingAlerts.length > 0 ? (
-              <View style={s.groupGap}>
-                <SectionLabel title={`WAITING · ${waitingAlerts.length}`} color={R.redInk} />
-                {waitingAlerts.map((item) => {
-                  const urgent = item.severity === 'critical';
-                  return (
-                    <View key={item.id} style={s.alertWaitCard}>
-                      <View style={[s.dot10, { backgroundColor: urgent ? R.red : R.amber }]} />
-                      <Pressable
-                        onPress={() =>
-                          navigation.navigate('Manager alert', {
-                            id: item.id,
-                            alert: item,
-                            branchId,
-                          })
-                        }
-                        style={{ flex: 1, minWidth: 0 }}
-                      >
-                        <AppText variant="body" weight="bold" color={R.ink} numberOfLines={2}>
-                          {item.title || item.message || ALERT_TITLES[item.type] || item.type}
-                        </AppText>
-                        <AppText variant="small" color={R.muted} numberOfLines={1}>
-                          {[item.vehicleNumber, formatShortTime(item.timestamp || item.createdAt)]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </AppText>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => handleMarkSeen(item)}
-                        disabled={ackBusyId === item.id}
-                        accessibilityRole="button"
-                        style={s.seenBtn}
-                      >
-                        {ackBusyId === item.id ? (
-                          <ActivityIndicator size="small" color={R.blue} />
-                        ) : (
-                          <AppText variant="small" weight="bold" color={R.blue}>
-                            Seen
-                          </AppText>
-                        )}
-                      </Pressable>
-                    </View>
-                  );
-                })}
-              </View>
-            ) : null}
-
-            {earlierAlerts.length > 0 ? (
-              <View style={s.groupGap}>
-                <SectionLabel title="EARLIER THIS WEEK" />
-                <View style={s.groupedListCard}>
-                  {earlierAlerts.map((item, idx) => (
-                    <Pressable
-                      key={item.id}
-                      onPress={() =>
-                        navigation.navigate('Manager alert', {
-                          id: item.id,
-                          alert: item,
-                          branchId,
-                        })
-                      }
-                      style={[s.earlierAlertRow, idx > 0 && s.rowTopBorder]}
-                    >
-                      <AppText variant="body" weight="semibold" color={R.ink} numberOfLines={1}>
-                        {item.title || item.message || ALERT_TITLES[item.type] || item.type}
-                      </AppText>
-                      <AppText variant="small" color={R.muted} numberOfLines={1}>
-                        {[
-                          item.vehicleNumber,
-                          formatShortDate(item.timestamp || item.createdAt),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </AppText>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            ) : null}
-
-            {!waitingAlerts.length && !earlierAlerts.length ? (
-              <Empty title="All alerts caught up" detail="No alerts match this filter." />
-            ) : null}
-
-            {result.totalPages > 1 ? (
-              <View style={s.metricsRow}>
-                <Button
-                  label="Previous"
-                  variant="secondary"
-                  disabled={page <= 1}
-                  style={{ flex: 1 }}
-                  onPress={() => setPage((v) => v - 1)}
-                />
-                <Button
-                  label="Next"
-                  variant="secondary"
-                  disabled={page >= result.totalPages}
-                  style={{ flex: 1 }}
-                  onPress={() => setPage((v) => v + 1)}
-                />
-              </View>
-            ) : null}
-          </>
-        ) : null}
-      </ScrollView>
-
-      <BranchPickerSheet
-        visible={canSwitchBranch && branchSheetOpen}
-        branches={branches}
-        selectedBranchId={branchId}
-        onSelect={(id) => (setBranchId || selectBranch)?.(id)}
-        onClose={() => setBranchSheetOpen(false)}
-      />
-    </View>
-  );
-}
+export { default as Alerts } from './FleetAlertsScreen';
 
 export function AlertDetail({ navigation, route }) {
   const { data, mutate, branchId } = useManagerData();
@@ -2286,47 +2285,41 @@ export function More({ navigation }) {
               <AppText variant="h3" weight="extrabold" color={R.ink}>
                 Need help? Talk to us
               </AppText>
-              <AppText variant="small" weight="semibold" color={R.muted}>
-                Dev Gupta · Customer Care
-              </AppText>
-              <AppText variant="small" weight="extrabold" color={R.blue}>
-                +91 831 935 3177
-              </AppText>
             </View>
           </View>
           <View style={s.moreSupportActions}>
-            <Pressable
-              onPress={() =>
-                Linking.openURL('tel:+918319353177').catch(() =>
-                  Alert.alert('Support', 'Please call Dev Gupta at +91 831 935 3177.'),
-                )
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Call Dev Gupta customer support"
-              style={({ pressed }) => [s.supportCallPrimaryBtn, pressed && { opacity: 0.9 }]}
-            >
-              <Ionicons name="call" size={17} color="#FFFFFF" />
-              <AppText variant="small" weight="bold" color="#FFFFFF">
-                Call Dev Gupta
-              </AppText>
-            </Pressable>
-            <Pressable
-              onPress={() =>
-                Linking.openURL(
-                  'https://wa.me/918319353177?text=Hello,%20I%20need%20help%20with%20Highway%20Sahayak',
-                ).catch(() =>
-                  Alert.alert('WhatsApp', 'Could not open WhatsApp. Call +91 831 935 3177.'),
-                )
-              }
-              accessibilityRole="button"
-              accessibilityLabel="WhatsApp Dev Gupta"
-              style={({ pressed }) => [s.supportWhatsappBtn, pressed && { opacity: 0.9 }]}
-            >
-              <Ionicons name="logo-whatsapp" size={17} color="#047857" />
-              <AppText variant="small" weight="bold" color="#047857">
-                WhatsApp
-              </AppText>
-            </Pressable>
+            {SUPPORT_CONTACTS.map((contact) => (
+              <Pressable
+                key={contact.phone}
+                onPress={() => callSupportContact(contact)}
+                accessibilityRole="button"
+                accessibilityLabel={`Call ${contact.name} at ${contact.displayPhone}`}
+                style={({ pressed }) => [s.supportCallPrimaryBtn, pressed && { opacity: 0.9 }]}
+              >
+                <Ionicons name="call" size={16} color="#FFFFFF" />
+                <View style={{ flexShrink: 1 }}>
+                  <AppText variant="small" weight="bold" color="#FFFFFF">{contact.name}</AppText>
+                  <AppText variant="caption" color="#FFFFFF">{contact.displayPhone}</AppText>
+                </View>
+              </Pressable>
+            ))}
+          </View>
+          <View style={s.moreSupportActions}>
+            {SUPPORT_CONTACTS.map((contact) => (
+              <Pressable
+                key={contact.phone}
+                onPress={() => messageSupportContact(contact)}
+                accessibilityRole="button"
+                accessibilityLabel={`WhatsApp ${contact.name}`}
+                style={({ pressed }) => [s.supportWhatsappBtn, pressed && { opacity: 0.9 }]}
+              >
+                <Ionicons name="logo-whatsapp" size={17} color="#047857" />
+                <View style={{ flexShrink: 1 }}>
+                  <AppText variant="small" weight="bold" color="#047857">WhatsApp</AppText>
+                  <AppText variant="caption" color="#047857">{contact.name}</AppText>
+                </View>
+              </Pressable>
+            ))}
           </View>
         </View>
 
@@ -2420,18 +2413,6 @@ export function Settings({ navigation }) {
         /* permission feedback handled on device */
       }
     }
-  };
-
-  const handleCall = () => {
-    Linking.openURL('tel:+918319353177').catch(() => {
-      Alert.alert('Phone Helpline', 'Please call Dev Gupta at +91 831 935 3177.');
-    });
-  };
-
-  const handleWhatsApp = () => {
-    Linking.openURL('https://wa.me/918319353177?text=Hello,%20I%20need%20help%20with%20Highway%20Sahayak').catch(() => {
-      Alert.alert('WhatsApp Helpline', 'Please message +91 831 935 3177 on WhatsApp.');
-    });
   };
 
   const handleLogout = () => {
@@ -2533,26 +2514,20 @@ export function Settings({ navigation }) {
             <Ionicons name="chevron-forward" size={16} color={R.muted} />
           </Pressable>
 
-          <View style={[s.supportInlineRow, s.rowTopBorder]}>
-            <View style={{ flex: 1 }}>
-              <AppText variant="body" weight="semibold" color={R.ink}>
-                GNB support
-              </AppText>
-              <AppText variant="caption" color={R.muted}>
-                Dev Gupta · +91 831 935 3177
-              </AppText>
+          {SUPPORT_CONTACTS.map((contact) => (
+            <View key={contact.phone} style={[s.supportInlineRow, s.rowTopBorder]}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="body" weight="semibold" color={R.ink}>{contact.name}</AppText>
+                <AppText variant="caption" color={R.muted}>{contact.displayPhone}</AppText>
+              </View>
+              <Pressable onPress={() => callSupportContact(contact)} accessibilityRole="button" accessibilityLabel={`Call ${contact.name}`} style={s.supportPillBtn}>
+                <AppText variant="small" weight="bold" color={R.blue}>Call</AppText>
+              </Pressable>
+              <Pressable onPress={() => messageSupportContact(contact)} accessibilityRole="button" accessibilityLabel={`WhatsApp ${contact.name}`} style={s.supportPillBtn}>
+                <AppText variant="small" weight="bold" color={R.blue}>WhatsApp</AppText>
+              </Pressable>
             </View>
-            <Pressable onPress={handleCall} style={s.supportPillBtn}>
-              <AppText variant="small" weight="bold" color={R.blue}>
-                Call
-              </AppText>
-            </Pressable>
-            <Pressable onPress={handleWhatsApp} style={s.supportPillBtn}>
-              <AppText variant="small" weight="bold" color={R.blue}>
-                WhatsApp
-              </AppText>
-            </Pressable>
-          </View>
+          ))}
 
           <View style={[s.moreRow, s.rowTopBorder]}>
             <AppText variant="body" weight="semibold" color={R.ink} style={{ flex: 1 }}>
@@ -2740,16 +2715,26 @@ const s = StyleSheet.create({
     borderColor: R.border,
     elevation: 3,
   },
-  sheetToggleChip: {
+  sheetViewSwitch: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 99,
-    backgroundColor: R.blueTint,
+    gap: 2,
+    padding: 3,
+    borderRadius: 13,
+    backgroundColor: R.canvas,
     borderWidth: 1,
-    borderColor: R.blueSoft,
+    borderColor: R.border,
+  },
+  sheetViewOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    minHeight: 36,
+    borderRadius: 9,
+  },
+  sheetViewOptionActive: {
+    backgroundColor: R.blueTint,
   },
   liveCompactEmptyRow: {
     flexDirection: 'row',
@@ -2771,14 +2756,10 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: R.blueSoft,
   },
-  swipeIndexPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 99,
-    backgroundColor: R.blueTint,
-  },
+  liveSheetBody: { flex: 1 },
   liveCarouselWrap: {
     flex: 1,
+    alignSelf: 'center',
     justifyContent: 'center',
   },
   liveSheet: {
@@ -2789,7 +2770,6 @@ const s = StyleSheet.create({
     backgroundColor: R.card,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    paddingTop: 10,
     elevation: 12,
     shadowColor: R.tabShadow,
     shadowOffset: { width: 0, height: -4 },
@@ -2797,21 +2777,27 @@ const s = StyleSheet.create({
     shadowRadius: 18,
   },
   sheetHandle: {
-    width: 44,
-    height: 5,
-    borderRadius: 5,
-    backgroundColor: R.borderStrong,
-    alignSelf: 'center',
-    marginBottom: 8,
+    minHeight: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   liveSheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingHorizontal: 16,
     paddingBottom: 8,
   },
-  liveSheetList: { paddingHorizontal: 12, gap: 6, paddingBottom: 16 },
+  liveSheetTitle: { flex: 1, minWidth: 0 },
+  liveSheetList: {
+    paddingHorizontal: 12,
+    gap: 6,
+    paddingBottom: 16,
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+  },
   liveTruckCard: {
     borderRadius: 16,
     backgroundColor: R.card,
@@ -2896,14 +2882,15 @@ const s = StyleSheet.create({
   },
   truckAlertHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   truckHeroCard: {
-    borderRadius: 20,
+    borderRadius: 18,
     backgroundColor: R.card,
     borderWidth: 1,
+    borderColor: R.border,
     overflow: 'hidden',
   },
-  truckMapBox: { height: 112, position: 'relative', backgroundColor: R.mapCanvas },
+  truckMapBox: { height: 230, position: 'relative', backgroundColor: R.mapCanvas },
   truckMapFallback: {
-    height: 96,
+    height: 168,
     backgroundColor: R.mapCanvas,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2920,20 +2907,43 @@ const s = StyleSheet.create({
     position: 'absolute',
     left: 10,
     bottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 8,
-    backgroundColor: '#FFFFFF',
-    maxWidth: '85%',
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: R.border,
+    maxWidth: '66%',
   },
   truckHeroBody: {
     paddingHorizontal: 16,
     paddingVertical: 14,
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
   },
-  truckSpeedBig: { fontSize: 32, lineHeight: 36 },
+  statusChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  statusDot8: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  todayMetricPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: R.blueTint,
+    alignItems: 'flex-end',
+  },
+  truckSpeedBig: { fontSize: 28, lineHeight: 32 },
   whiteSectionCard: {
     borderRadius: 18,
     backgroundColor: R.card,
@@ -3004,6 +3014,43 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  driverActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  detailPrimaryBtn: {
+    minHeight: 48,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: R.blue,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  detailSecondaryBtn: {
+    minHeight: 48,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: R.card,
+    borderWidth: 1.5,
+    borderColor: R.blue,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  driverNameRatingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  driverSubMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
 
   driverHeroCard: {
     flexDirection: 'row',
@@ -3061,40 +3108,6 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-  },
-
-  alertWaitCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 18,
-    backgroundColor: R.card,
-    borderWidth: 1,
-    borderColor: R.border,
-  },
-  dot10: { width: 10, height: 10, borderRadius: 5, flexShrink: 0 },
-  seenBtn: {
-    minHeight: 42,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    backgroundColor: R.blueTint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  earlierAlertRow: {
-    minHeight: 56,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    justifyContent: 'center',
-    gap: 2,
-  },
-  errorBanner: {
-    padding: 14,
-    borderRadius: 16,
-    backgroundColor: R.redTint,
-    gap: 8,
   },
 
   moreBody: { paddingHorizontal: 16, gap: 14, maxWidth: 680, width: '100%', alignSelf: 'center' },

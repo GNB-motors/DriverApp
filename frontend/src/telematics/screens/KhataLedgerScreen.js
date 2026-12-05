@@ -693,6 +693,7 @@ export default function KhataLedgerScreen({ navigation, route }) {
         animationType="slide"
         onRequestClose={closeDetail}
         statusBarTranslucent
+        navigationBarTranslucent
       >
         <KeyboardAvoidingView
           style={s.modalFill}

@@ -1,6 +1,7 @@
 /* eslint-env browser */
 import React, {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -16,6 +17,7 @@ import {
   MARKER_SIZE,
   fleetOverview,
   markerHeading,
+  truckCloseUpBounds,
 } from "./liveMap";
 import { truckSvg } from "./truckIcon";
 const mapStyle = { width: "100%", height: "100%" };
@@ -47,6 +49,7 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
   {
     vehicles,
     selectedId,
+    overviewKey = "",
     onSelectVehicle,
     onClearSelection,
     satellite = false,
@@ -64,6 +67,7 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
   });
   const map = useRef(null);
   const intro = useRef(null);
+  const pendingFocus = useRef(null);
   const [mapReady, setMapReady] = useState(false);
   const lastFittedSignature = useRef(null);
   useEffect(() => () => clearTimeout(intro.current), []);
@@ -76,8 +80,7 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
         return;
       }
       if (coords.length === 1) {
-        map.current.panTo({ lat: coords[0].latitude, lng: coords[0].longitude });
-        map.current.setZoom(12);
+        map.current.fitBounds(truckCloseUpBounds(coords[0]), padding(topInset, bottomInset));
         return;
       }
       const overview = fleetOverview(coords);
@@ -98,35 +101,62 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
   );
   const vehicleSignature = useMemo(
     () =>
-      vehicles
+      `${overviewKey}:${vehicles
         .map((v) => String(v.id))
         .sort()
-        .join(","),
-    [vehicles],
+        .join(",")}`,
+    [overviewKey, vehicles],
   );
-  useEffect(() => {
-    if (!mapReady || !map.current || !vehicles.length) return;
-    if (lastFittedSignature.current === vehicleSignature) return;
-    lastFittedSignature.current = vehicleSignature;
+  const selectedVehicle = vehicles.find((vehicle) => vehicle.id === selectedId);
+  const focus = useCallback(({ id, coordinates }, { closeUp = false } = {}) => {
     clearTimeout(intro.current);
-    intro.current = setTimeout(() => fitWebFleet(vehicles), 150);
-  }, [mapReady, vehicleSignature, vehicles, fitWebFleet]);
+    if (!map.current) {
+      pendingFocus.current = { id, closeUp };
+      return;
+    }
+    if (closeUp) {
+      map.current.fitBounds(truckCloseUpBounds(coordinates), padding(topInset, bottomInset));
+      return;
+    }
+    map.current.panTo({ lat: coordinates.latitude, lng: coordinates.longitude });
+    if (map.current.getZoom() < FOCUS_ZOOM) map.current.setZoom(FOCUS_ZOOM);
+  }, [topInset, bottomInset]);
+
+  useEffect(() => {
+    clearTimeout(intro.current);
+    if (!mapReady) return;
+    const pending = pendingFocus.current;
+    pendingFocus.current = null;
+    if (selectedVehicle) {
+      if (pending?.id === selectedVehicle.id) focus(selectedVehicle, pending);
+      return;
+    }
+    if (lastFittedSignature.current === vehicleSignature) return;
+    intro.current = setTimeout(() => {
+      lastFittedSignature.current = vehicleSignature;
+      fitWebFleet(vehicles);
+    }, 150);
+  }, [mapReady, selectedVehicle, vehicleSignature, vehicles, fitWebFleet, focus]);
   useImperativeHandle(
     ref,
     () => ({
-      showIndia: () =>
-        map.current?.fitBounds(INDIA_BOUNDS, padding(topInset, bottomInset)),
-      showFleet: () => fitWebFleet(vehicles),
-      focus: ({ coordinates }) => {
+      showIndia: () => {
+        clearTimeout(intro.current);
+        pendingFocus.current = null;
         if (!map.current) return;
-        map.current.panTo({
-          lat: coordinates.latitude,
-          lng: coordinates.longitude,
-        });
-        if (map.current.getZoom() < FOCUS_ZOOM) map.current.setZoom(FOCUS_ZOOM);
+        lastFittedSignature.current = vehicleSignature;
+        map.current.fitBounds(INDIA_BOUNDS, padding(topInset, bottomInset));
       },
+      showFleet: () => {
+        clearTimeout(intro.current);
+        pendingFocus.current = null;
+        if (!map.current) return;
+        lastFittedSignature.current = vehicleSignature;
+        fitWebFleet(vehicles);
+      },
+      focus,
     }),
-    [vehicles, topInset, bottomInset, fitWebFleet],
+    [vehicles, vehicleSignature, topInset, bottomInset, fitWebFleet, focus],
   );
   const message = !key
     ? "Google Maps key is not configured for this web app."
@@ -150,15 +180,10 @@ const LiveFleetMap = forwardRef(function LiveFleetMap(
         onLoad={(instance) => {
           map.current = instance;
           setMapReady(true);
-          if (vehicles.length > 0) {
-            lastFittedSignature.current = vehicleSignature;
-            intro.current = setTimeout(() => fitWebFleet(vehicles), 150);
-          } else {
-            lastFittedSignature.current = "";
-            instance.fitBounds(INDIA_BOUNDS, padding(topInset, bottomInset));
-          }
         }}
         onUnmount={() => {
+          clearTimeout(intro.current);
+          lastFittedSignature.current = null;
           map.current = null;
           setMapReady(false);
         }}

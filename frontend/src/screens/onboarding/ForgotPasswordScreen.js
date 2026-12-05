@@ -1,15 +1,14 @@
 import React from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText } from '../../components/ui';
 import { R } from '../../telematics/theme/redesignTheme';
+import { SUPPORT_CONTACTS, callSupportContact, messageSupportContact } from '../../services/supportContacts';
 
-const HELPLINE_TEL = 'tel:+918319353177';
-const HELPLINE_WA =
-  'https://wa.me/918319353177?text=Hello,%20I%20need%20a%20password%20reset%20for%20Highway%20Sahayak';
+const RESET_MESSAGE = 'Hello, I need a password reset for Highway Sahayak';
 
 const STEPS = [
   { n: 1, text: 'Call or message your owner' },
@@ -19,24 +18,6 @@ const STEPS = [
 
 export default function ForgotPasswordScreen({ navigation }) {
   const insets = useSafeAreaInsets();
-
-  const handleCall = () => {
-    Linking.openURL(HELPLINE_TEL).catch(() => {
-      Alert.alert(
-        'Phone Helpline',
-        'Direct dialer could not be launched. Please call +91 831 935 3177 directly.',
-      );
-    });
-  };
-
-  const handleWhatsApp = () => {
-    Linking.openURL(HELPLINE_WA).catch(() => {
-      Alert.alert(
-        'WhatsApp Helpdesk',
-        'WhatsApp could not be opened. Please message +91 831 935 3177.',
-      );
-    });
-  };
 
   return (
     <View style={s.screen}>
@@ -109,26 +90,33 @@ export default function ForgotPasswordScreen({ navigation }) {
           ))}
         </View>
 
-        <Pressable
-          onPress={handleCall}
-          accessibilityRole="button"
-          style={({ pressed }) => [s.primaryBtn, pressed && { opacity: 0.9 }]}
-        >
-          <Ionicons name="call-outline" size={19} color="#FFFFFF" />
-          <AppText variant="body" weight="bold" color="#FFFFFF" style={s.btnText}>
-            Call owner
-          </AppText>
-        </Pressable>
+        {SUPPORT_CONTACTS.map((contact) => (
+          <Pressable
+            key={contact.phone}
+            onPress={() => callSupportContact(contact)}
+            accessibilityRole="button"
+            accessibilityLabel={`Call ${contact.name} at ${contact.displayPhone}`}
+            style={({ pressed }) => [s.primaryBtn, pressed && { opacity: 0.9 }]}
+          >
+            <Ionicons name="call-outline" size={19} color="#FFFFFF" />
+            <AppText variant="body" weight="bold" color="#FFFFFF" style={s.btnText}>
+              Call {contact.name}
+            </AppText>
+          </Pressable>
+        ))}
 
-        <Pressable
-          onPress={handleWhatsApp}
-          accessibilityRole="button"
-          style={({ pressed }) => [s.softBtn, pressed && { opacity: 0.85 }]}
-        >
-          <AppText variant="body" weight="bold" color={R.blue} style={s.btnText}>
-            Send a WhatsApp
-          </AppText>
-        </Pressable>
+        {SUPPORT_CONTACTS.map((contact) => (
+          <Pressable
+            key={contact.phone}
+            onPress={() => messageSupportContact(contact, RESET_MESSAGE)}
+            accessibilityRole="button"
+            style={({ pressed }) => [s.softBtn, pressed && { opacity: 0.85 }]}
+          >
+            <AppText variant="body" weight="bold" color={R.blue} style={s.btnText}>
+              WhatsApp {contact.name}
+            </AppText>
+          </Pressable>
+        ))}
 
         <Pressable
           onPress={() => navigation.goBack()}

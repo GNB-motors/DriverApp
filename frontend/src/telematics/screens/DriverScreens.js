@@ -10,10 +10,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { AppText, Card, Button, TextField, Badge, colors, radius } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { SUPPORT_CONTACTS, callSupportContact } from '../../services/supportContacts';
 import { useDriverData } from '../context/DriverDataContext';
 import { DutyCard, SectionHeading, VehicleRow, AlertRow, DataState } from '../components';
 
 import FleetMap from '../components/FleetMap';
+import SearchableTruckPicker from '../components/SearchableTruckPicker';
 import { validCoordinate } from '../components/mapGeometry';
 import { DriverDutyControl } from './DriverIntegrationScreens';
 import { DriverExpenseSummary } from './DriverWalletScreens';
@@ -728,23 +730,21 @@ export function ChangeTruck({ navigation }) {
             loading={busy}
             onPress={search}
           />
-          {candidates?.map((item) => (
-            <MenuRow
-              key={item.vehicleId}
-              title={item.registrationNumber}
-              detail={`${item.distanceMeters} m away${item.assignedToAnotherDriver ? " · Assigned to another driver" : selected === item.vehicleId ? " · Selected" : ""}`}
-              icon={
-                selected === item.vehicleId
-                  ? "radio-button-on"
-                  : "radio-button-off"
-              }
-              onPress={
-                busy || item.assignedToAnotherDriver
-                  ? undefined
-                  : () => setSelected(item.vehicleId)
-              }
+          {candidates?.length > 0 && (
+            <SearchableTruckPicker
+              label="Nearby trucks"
+              vehicles={candidates.map((item) => ({
+                id: item.vehicleId,
+                registrationNumber: item.registrationNumber,
+                subtitle: `${item.distanceMeters} m away${item.assignedToAnotherDriver ? " · Assigned to another driver" : ""}`,
+                disabled: item.assignedToAnotherDriver,
+              }))}
+              selectedId={selected}
+              onSelect={setSelected}
+              searchPlaceholder="Search nearby truck numbers"
+              disabled={busy}
             />
-          ))}
+          )}
           {candidates?.length === 0 && (
             <Empty
               title="No nearby truck found"
@@ -787,7 +787,22 @@ export function DriverMore({ navigation }) {
       items: [['Experience settings', 'language-outline'], ['Privacy & consent', 'shield-checkmark-outline'], ['Driver help', 'help-circle-outline'], ['Profile', 'person-outline']],
     },
   ];
-  return <Page navigation={navigation} title="Everything else" subtitle="Your essentials, in one place.">{groups.map((group) => <React.Fragment key={group.key}><SectionHeading title={t('roleDesign', group.key)} titleStyle={sectionTitleStyle} />{group.items.map(([title, icon]) => <MenuRow key={title} title={title} icon={icon} onPress={() => navigation.navigate(title)} />)}</React.Fragment>)}</Page>;
+  return (
+    <Page navigation={navigation} title="Everything else" subtitle="Your essentials, in one place.">
+      {groups.map((group) => (
+        <React.Fragment key={group.key}>
+          <SectionHeading title={t('roleDesign', group.key)} titleStyle={sectionTitleStyle} />
+          {group.items.map(([title, icon]) => (
+            <MenuRow key={title} title={title} icon={icon} onPress={() => navigation.navigate(title)} />
+          ))}
+        </React.Fragment>
+      ))}
+      <SectionHeading title="Call support" titleStyle={sectionTitleStyle} />
+      {SUPPORT_CONTACTS.map((contact) => (
+        <MenuRow key={contact.phone} title={contact.name} detail={contact.displayPhone} icon="call-outline" onPress={() => callSupportContact(contact)} />
+      ))}
+    </Page>
+  );
 }
 function Success({ title, description, onDone }) {
   return <Card style={s.empty}><View style={s.successIcon}><Ionicons name="checkmark" size={32} color={colors.success} /></View><AppText variant="h2" center>{title}</AppText><AppText muted center>{description}</AppText><Button label="Done" onPress={onDone} /></Card>;

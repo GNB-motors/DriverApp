@@ -1,4 +1,4 @@
-import { ALERT_TITLES, alertSeverity } from "./alertMetadata";
+import { ALERT_CATEGORY_TYPES, ALERT_TITLES, alertSeverity } from "./alertMetadata";
 import axios from "axios";
 import { appLoginUrl } from "./authEndpoint";
 import { APP_VERSION, newIdempotencyKey } from "./appIdentity";
@@ -123,8 +123,8 @@ function vehicleView(row, position = row.position, rule = row.locationRule) {
   );
 
   const missingDocTypes = row.missingDocTypes || [];
-  const documents = row.documents || [];
-  const documentsCount = documents.length;
+  const documents = Array.isArray(row.documents) ? row.documents : [];
+  const documentsCount = row.documentsCount ?? (Array.isArray(row.documents) ? documents.length : null);
 
   return {
     ...normalize(row),
@@ -281,6 +281,11 @@ export function crewCard(detail, now = Date.now()) {
       status: member.status,
       accepted: accepted.has(String(member.driverId)),
     })),
+    people: (detail.people || []).map((person) => ({
+      _id: person.driverId,
+      name: person.name,
+    })),
+    window: detail.atWheel?.window ?? null,
     intervals: (detail.atWheel?.intervals || []).map((row) => ({
       _id: `${row.driverId}:${row.start}`,
       driverId: row.driverId,
@@ -485,23 +490,96 @@ export function createTelematicsApi({
     const clean = cleanBranchId(branchId);
     return clean ? { "X-Branch-Id": clean } : {};
   };
+  let supportsAlertCategories = true;
+  let supportsAlertSeverity = true;
+  async function readOwnerAlertPage(branchId, params) {
+    const read = async (query) => {
+      const { data } = await get("/owner-alerts", { params: query, headers: headersFor(branchId) });
+      if (!Array.isArray(data?.records) || !Number.isFinite(data.total))
+        throw new Error("Invalid owner alerts response.");
+      return data;
+    };
+    if (params.severity !== "all") return read(params);
+    const withoutSeverity = { ...params, severity: undefined };
+    if (!supportsAlertSeverity) return read(withoutSeverity);
+    try {
+      return await read(params);
+    } catch (error) {
+      if (error.response?.status !== 400 || !/\bseverity\b/i.test(error.response.data?.message || ""))
+        throw error;
+      supportsAlertSeverity = false;
+      return read(withoutSeverity);
+    }
+  }
+
+  async function readLegacyAlertCategory(branchId, params, category) {
+    const types = ALERT_CATEGORY_TYPES[category].filter((code) => !params.type || code === params.type);
+    if (types.length === 1) return readOwnerAlertPage(branchId, { ...params, type: types[0] });
+    const needed = params.page * params.limit;
+    const perTypeLimit = Math.min(100, needed);
+    const batches = await Promise.all(types.map(async (type) => {
+      const query = { ...params, type, page: 1, limit: perTypeLimit };
+      let first;
+      try {
+        first = await readOwnerAlertPage(branchId, query);
+      } catch (error) {
+        // Some fuel codes were added after the legacy feed shipped.
+        if (error.response?.status === 400 && /\btype\b/i.test(error.response.data?.message || ""))
+          return { records: [], total: 0, unacknowledgedCount: 0, unsupported: true, error };
+        throw error;
+      }
+      const pageSize = first.limit || perTypeLimit;
+      const last = Math.ceil(Math.min(needed, first.total) / pageSize);
+      const records = [...first.records];
+      for (let page = 2; page <= last; page++) {
+        const next = await readOwnerAlertPage(branchId, { ...query, page });
+        records.push(...next.records);
+      }
+      return { ...first, records };
+    }));
+    if (batches.length && batches.every((batch) => batch.unsupported)) throw batches[0].error;
+    const total = batches.reduce((count, batch) => count + batch.total, 0);
+    const records = batches.flatMap((batch) => batch.records).sort((a, b) => {
+      const time = (row) => Date.parse(row.at ?? row.createdAt ?? row.timestamp) || 0;
+      return time(b) - time(a) || String(b.id).localeCompare(String(a.id));
+    });
+    const offset = (params.page - 1) * params.limit;
+    return {
+      window: batches.find((batch) => batch.window)?.window,
+      records: records.slice(offset, offset + params.limit),
+      total,
+      page: params.page,
+      limit: params.limit,
+      totalPages: Math.ceil(total / params.limit),
+      unacknowledgedCount: batches.every((batch) => Number.isFinite(batch.unacknowledgedCount))
+        ? batches.reduce((count, batch) => count + batch.unacknowledgedCount, 0)
+        : null,
+    };
+  }
+
   async function listOwnerAlerts({
     branchId,
     page = 1,
     acknowledged,
     vehicle,
     type,
+    category,
+    severity,
     from,
     to,
   } = {}) {
-    const payload = (
-      await get("/owner-alerts", {
-        params: { page, limit: 30, acknowledged, vehicle, type, from, to },
-        headers: headersFor(branchId),
-      })
-    ).data;
-    if (!Array.isArray(payload?.records) || !Number.isFinite(payload.total))
-      throw new Error("Invalid owner alerts response.");
+    const params = { page, limit: 30, acknowledged, vehicle, type, severity, from, to };
+    let payload;
+    const knownCategory = Object.hasOwn(ALERT_CATEGORY_TYPES, category);
+    if (!knownCategory || supportsAlertCategories) {
+      try {
+        payload = await readOwnerAlertPage(branchId, { ...params, category });
+      } catch (error) {
+        if (!knownCategory || error.response?.status !== 400) throw error;
+        supportsAlertCategories = false;
+      }
+    }
+    if (!payload) payload = await readLegacyAlertCategory(branchId, params, category);
     return {
       ...payload,
       records: payload.records.map((row) => ({
@@ -513,8 +591,8 @@ export function createTelematicsApi({
         description: row.message,
         vehicleNumber: row.vehicleNumber,
         acknowledged: !!row.acknowledged,
-        severity: alertSeverity(row.type),
-        createdAt: row.at,
+        severity: alertSeverity(row.type, row.severity),
+        createdAt: row.at ?? row.createdAt ?? row.timestamp,
       })),
     };
   }
@@ -525,6 +603,11 @@ export function createTelematicsApi({
     if (!Array.isArray(payload?.records))
       throw new Error("Invalid live position response.");
     return payload.records;
+  }
+  async function fleetDocumentDashboard(headers) {
+    const { data } = await get('/vehicles/dashboard', { headers });
+    if (!Array.isArray(data)) throw new Error('Invalid fleet document response.');
+    return data;
   }
   const plateKey = (plate) =>
     String(plate || "")
@@ -978,6 +1061,73 @@ export function createTelematicsApi({
       return (await client.post('/whatsapp/admin/drafts/bulk-publish', { ids }, { headers: headersFor(branchId) })).data.data;
     },
     // Documents & Compliance
+    async listParkingAlarms() {
+      const { data } = await get('/driver/parking-alarms');
+      if (!Array.isArray(data?.vehicleIds)) throw new Error('Invalid parking alarms response.');
+      return data.vehicleIds;
+    },
+    async setParkingAlarm(vehicleId, enabled) {
+      const response = await client.put(`/driver/parking-alarms/${encodeURIComponent(vehicleId)}`, { enabled });
+      return response.data.data.enabled;
+    },
+    async listFleetPaperDigests(branchId) {
+      const fleet = await fleetDocumentDashboard(headersFor(branchId));
+      return new Map(fleet.map((vehicle) => [
+        recordId(vehicle),
+        Object.values(vehicle.documents || {})
+          .filter((paper) => typeof paper?.uploaded === 'boolean')
+          .map(({ uploaded, expiryDate }) => ({ uploaded, expiryDate })),
+      ]));
+    },
+    async listPaperAlerts(branchId, now = Date.now()) {
+      const headers = headersFor(branchId);
+      const fleet = await fleetDocumentDashboard(headers);
+      const istDayNumber = (date) => Math.floor((new Date(date).getTime() + 19800000) / 86400000);
+      const today = istDayNumber(now);
+      const papers = [];
+      for (const vehicle of fleet) {
+        const vehicleId = recordId(vehicle);
+        for (const [docType, doc] of Object.entries(vehicle.documents || {})) {
+          if (!doc?.expiryDate) continue;
+          const daysRemaining = istDayNumber(doc.expiryDate) - today;
+          if (!Number.isFinite(daysRemaining) || daysRemaining > 30) continue;
+          papers.push({ vehicle, vehicleId, docType, doc, daysRemaining });
+        }
+      }
+      const legacyEmbedded = new Set();
+      const embeddedKey = (id, docType, expiry) => {
+        const type = /^(PUC|PUCC|POLLUTION)$/.test(docType) ? 'POLLUTION' : docType;
+        return `${id}:${type}:${istDayNumber(expiry)}`;
+      };
+      if (papers.some(({ doc }) => doc.id && doc.canAcknowledge === undefined)) {
+        // Older dashboards did not identify embedded documents. Only those
+        // documents have a vehicle-document acknowledgement endpoint.
+        const { data } = await get('/maintenance/alerts', { headers }).catch(() => ({}));
+        for (const row of Array.isArray(data) ? data : []) {
+          if (row.type === 'DOCUMENT_EXPIRY') {
+            legacyEmbedded.add(embeddedKey(row.vehicleId, row.docType, row.expiresAt || row.fingerprint));
+          }
+        }
+      }
+      return papers.map(({ vehicle, vehicleId, docType, doc, daysRemaining }) => ({
+        id: `DOC-${vehicleId}-${docType}`,
+        type: 'DOCUMENT_EXPIRY',
+        vehicleId,
+        vehicleReg: vehicle.registrationNumber,
+        docType,
+        daysRemaining,
+        expiresAt: doc.expiryDate,
+        severity: daysRemaining < 15 ? 'CRITICAL' : 'WARNING',
+        acknowledged: Boolean(doc.acknowledged),
+        documentId: (doc.canAcknowledge ?? legacyEmbedded.has(embeddedKey(vehicleId, docType, doc.expiryDate)))
+          ? doc.id || null
+          : null,
+      }));
+    },
+    async acknowledgePaperAlert(vehicleId, documentId, branchId) {
+      const path = `/vehicles/${encodeURIComponent(vehicleId)}/documents/${encodeURIComponent(documentId)}/ack`;
+      return (await client.patch(path, {}, { headers: headersFor(branchId) })).data;
+    },
     async listDocuments(params = {}, branchId) {
       return (await get('/documents', { params, headers: headersFor(branchId) }));
     },
@@ -1246,6 +1396,19 @@ export function createTelematicsApi({
         throw new Error("Invalid fleet workflow response.");
       return value;
     },
+    async driverPerformance(driverId, { from, to } = {}, branchId) {
+      if (!driverId) return null;
+      try {
+        const res = await get(`/performance/drivers/${encodeURIComponent(driverId)}`, {
+          params: { ...(from ? { from } : {}), ...(to ? { to } : {}) },
+          headers: headersFor(branchId),
+        });
+        return res?.data ?? res ?? null;
+      } catch (err) {
+        if (err?.response?.status === 401) throw err;
+        return null;
+      }
+    },
     async createMaintenance(payload, branchId) {
       return (
         await client.post("/fleet/workflows/maintenance", payload, {
@@ -1420,10 +1583,10 @@ export function createTelematicsApi({
         (await get(`/auto-trips/${encodeURIComponent(id)}`, { headers: headersFor(branchId) })).data,
       );
     },
-    async getTripTrack(id, branchId) {
+    async getTripTrack(id, branchId, { scope = "DELIVERY" } = {}) {
       const track = (
         await get(`/auto-trips/${encodeURIComponent(id)}/track`, {
-          params: { limit: 2000 },
+          params: { limit: 2000, ...(scope === "JOURNEY" && { scope }) },
           headers: headersFor(branchId),
         })
       ).data;
@@ -1437,6 +1600,18 @@ export function createTelematicsApi({
           longitude: point.longitude ?? point.lng,
         })),
       };
+    },
+    async getTripTolls(id, branchId) {
+      return (await get(`/auto-trips/${encodeURIComponent(id)}/tolls`, { headers: headersFor(branchId) })).data;
+    },
+    async getTripSap(id, branchId) {
+      return (await get(`/sap/trips/${encodeURIComponent(id)}`, { headers: headersFor(branchId) })).data;
+    },
+    async getTripDeviations(id, branchId, { from, to } = {}) {
+      return (await get('/route-deviation/events', {
+        params: { autoTripId: id, from, to, limit: 100 },
+        headers: headersFor(branchId),
+      })).data;
     },
     async listTrips(page = 1, branchId, vehicleId) {
       const res = await get("/auto-trips", { params: { page, limit: 30, ...(vehicleId && { vehicleId }) }, headers: headersFor(branchId) });

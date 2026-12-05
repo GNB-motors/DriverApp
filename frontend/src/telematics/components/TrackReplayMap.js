@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, StyleSheet } from "react-native";
-import MapView, { Marker, Polyline } from "react-native-maps";
+import { Platform, View, StyleSheet } from "react-native";
+import MapView, { Marker, Polyline, UrlTile } from "react-native-maps";
 import { Ionicons } from "@expo/vector-icons";
 import { SvgXml } from "react-native-svg";
 import { AppText } from "../../components/ui";
 import { truckSvg } from "./truckIcon";
-import { INDIA_REGION } from "./liveMap";
+import { INDIA_REGION, LIVE_MAP_STYLE } from "./liveMap";
+import { OSM_ROAD_MAX_ZOOM, OSM_ROAD_TILE_URL, OsmRoadAttribution } from "./osmRoadTiles";
 import {
   EVENT_STYLES,
   REPLAY_ROUTE,
@@ -52,6 +53,7 @@ export default function TrackReplayMap({
   follow = false,
   follow3D = false,
   satellite = false,
+  roadPreview = false,
   topInset = 0,
   bottomInset = 0,
   fitRequest = 0,
@@ -65,6 +67,8 @@ export default function TrackReplayMap({
   const [ready, setReady] = useState(false);
   const replay = mode === "replay";
   const in3D = replay && follow3D && Boolean(playhead);
+  const tileUrl = roadPreview && !satellite ? OSM_ROAD_TILE_URL : null;
+  const mapType = tileUrl && Platform.OS === "android" ? "none" : satellite ? "hybrid" : "standard";
 
   const first = track?.points?.[0];
   const initialRegion = useMemo(
@@ -191,7 +195,10 @@ export default function TrackReplayMap({
         ref={map}
         style={StyleSheet.absoluteFill}
         initialRegion={initialRegion}
-        mapType={satellite ? "hybrid" : "standard"}
+        mapType={mapType}
+        userInterfaceStyle={roadPreview && !satellite ? "light" : undefined}
+        customMapStyle={roadPreview && !satellite && !tileUrl ? LIVE_MAP_STYLE : undefined}
+        maxZoomLevel={tileUrl ? OSM_ROAD_MAX_ZOOM : undefined}
         onMapReady={() => setReady(true)}
         onRegionChangeComplete={(next) => {
           region.current = next;
@@ -200,6 +207,14 @@ export default function TrackReplayMap({
         showsCompass
         rotateEnabled
       >
+        {tileUrl && (
+          <UrlTile
+            urlTemplate={tileUrl}
+            maximumZ={OSM_ROAD_MAX_ZOOM}
+            shouldReplaceMapContent
+            zIndex={-1}
+          />
+        )}
         {baseLines}
 
         {travelled.map((run) => (
@@ -312,6 +327,7 @@ export default function TrackReplayMap({
           </StaticMarker>
         )}
       </MapView>
+      {tileUrl && <OsmRoadAttribution />}
     </View>
   );
 }

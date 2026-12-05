@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { View, Pressable, StyleSheet, Alert, Linking, Share, Switch } from 'react-native';
+import { View, Pressable, StyleSheet, Alert, Share, Switch } from 'react-native';
+import { SUPPORT_CONTACTS, callSupportContact } from '../../services/supportContacts';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import dayjs from 'dayjs';
 import { AppText, Card, colors, spacing, radius, elevation } from '../../components/ui';
 import { CardListSkeleton } from './SkeletonLoader';
+import { fleetPaperStatus } from '../services/fleetPapers';
 
 const tones = {
   unknown: { label: 'Status unavailable', color: colors.textMuted, background: colors.background, icon: 'help-circle-outline' },
@@ -110,10 +112,10 @@ function getStatusSinceText(vehicle) {
   return duration ? `Last seen ${duration}` : 'Status pending';
 }
 
-export function VehicleRow({ vehicle, onPress, now, navigation }) {
+export function VehicleRow({ vehicle, onPress, now, navigation, paperDigest, paperPending = false, parkingAlarm = false, onParkingAlarmChange }) {
   const navHook = useNavigation();
   const nav = navigation || navHook;
-  const [parkingAlarm, setParkingAlarm] = useState(false);
+  const [savingAlarm, setSavingAlarm] = useState(false);
 
   const isExpired = Boolean(
     vehicle.isSubscriptionExpired ||
@@ -147,9 +149,14 @@ export function VehicleRow({ vehicle, onPress, now, navigation }) {
       ? `${Math.round(fuelPercent)}%`
       : 'Sensor pending';
 
-  // Dynamic compliance and documents count
-  const missingCount = vehicle.missingDocTypes?.length || 0;
-  const docsCount = vehicle.documentsCount ?? vehicle.documents?.length ?? (missingCount > 0 ? 7 - missingCount : 0);
+  const paperStatus = paperPending
+    ? { text: 'Checking document status…', tone: 'neutral' }
+    : fleetPaperStatus(vehicle, paperDigest, now);
+  const paperTone = {
+    expired: { backgroundColor: '#FEE2E2', color: '#B42332' },
+    attention: { backgroundColor: '#FEF3C7', color: '#92400E' },
+    neutral: { backgroundColor: '#DBEAFE', color: '#2563EB' },
+  }[paperStatus.tone];
 
   const handleSaveToPlaces = (e) => {
     e?.stopPropagation?.();
@@ -185,14 +192,17 @@ export function VehicleRow({ vehicle, onPress, now, navigation }) {
     }
   };
 
-  const handleToggleAlarm = (val) => {
-    setParkingAlarm(val);
-    Alert.alert(
-      "Parking Alarm",
-      val
-        ? `Parking alarm armed for ${vehicle.plate}. Instant push notification will alert if movement or ignition is detected.`
-        : `Parking alarm disarmed for ${vehicle.plate}.`
-    );
+  const handleToggleAlarm = async (enabled) => {
+    if (savingAlarm || !onParkingAlarmChange) return;
+    setSavingAlarm(true);
+    try {
+      await onParkingAlarmChange(enabled);
+      if (enabled) Alert.alert('Parking alarm armed', `You’ll receive alerts when ${vehicle.plate} enters or exits a geofence zone.`);
+    } catch (error) {
+      Alert.alert('Could not update parking alarm', error.message);
+    } finally {
+      setSavingAlarm(false);
+    }
   };
 
   const handlePlayRoute = (e) => {
@@ -226,10 +236,10 @@ export function VehicleRow({ vehicle, onPress, now, navigation }) {
     e?.stopPropagation?.();
     Alert.alert(
       "GPS Subscription Plans",
-      `Vehicle: ${vehicle.plate}\nStatus: Expired\n\nChoose renewal tier:\n• 1 Year Standard GPS & Fastag: ₹3,499\n• 3 Years Extended Fleet Care: ₹7,999\n\nContact support (+91 831 935 3177) for instant activation.`,
+      `Vehicle: ${vehicle.plate}\nStatus: Expired\n\nChoose renewal tier:\n• 1 Year Standard GPS & Fastag: ₹3,499\n• 3 Years Extended Fleet Care: ₹7,999\n\n${SUPPORT_CONTACTS.map(({ name, displayPhone }) => `${name} · ${displayPhone}`).join('\n')}`,
       [
-        { text: "Call Support", onPress: () => Linking.openURL('tel:+918319353177') },
-        { text: "Close", style: "cancel" }
+        { text: 'Close', style: 'cancel' },
+        ...SUPPORT_CONTACTS.map((contact) => ({ text: `Call ${contact.name}`, onPress: () => callSupportContact(contact) })),
       ]
     );
   };
@@ -374,9 +384,11 @@ export function VehicleRow({ vehicle, onPress, now, navigation }) {
           </AppText>
         </Pressable>
 
-        <View style={s.actionItem}>
+        {onParkingAlarmChange && <View style={s.actionItem}>
           <Switch
+            accessibilityLabel={`Parking alarm for ${vehicle.plate}`}
             value={parkingAlarm}
+            disabled={savingAlarm}
             onValueChange={handleToggleAlarm}
             trackColor={{ false: '#CBD5E1', true: colors.primary }}
             thumbColor="#FFFFFF"
@@ -385,7 +397,7 @@ export function VehicleRow({ vehicle, onPress, now, navigation }) {
           <AppText variant="caption" weight="bold" color={colors.textMuted} style={s.actionLabel}>
             Parking alarm
           </AppText>
-        </View>
+        </View>}
       </View>
 
       {/* 6. Bottom Banner */}
@@ -406,21 +418,17 @@ export function VehicleRow({ vehicle, onPress, now, navigation }) {
           </Pressable>
         </View>
       ) : (
-        <Pressable style={s.docsBanner} onPress={handleDocuments}>
+        <Pressable style={s.docsBanner} onPress={handleDocuments} accessibilityRole="button">
           <View style={s.docsBannerLeft}>
-            <View style={[s.docIconBox, missingCount > 0 && { backgroundColor: '#FEE2E2' }]}>
+            <View style={[s.docIconBox, { backgroundColor: paperTone.backgroundColor }]}>
               <Ionicons
                 name="document-text"
                 size={15}
-                color={missingCount > 0 ? '#DC2626' : '#2563EB'}
+                color={paperTone.color}
               />
             </View>
-            <AppText variant="small" weight="bold" color={colors.text}>
-              {missingCount > 0
-                ? `${missingCount} documents expired`
-                : docsCount > 0
-                  ? `${docsCount} documents on file`
-                  : 'Documents up to date'}
+            <AppText style={s.docsBannerText} variant="small" weight="bold" color={colors.text}>
+              {paperStatus.text}
             </AppText>
           </View>
           <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
@@ -729,6 +737,7 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     backgroundColor: '#EFF6FF',
     paddingHorizontal: 16,
     paddingVertical: 12,
@@ -736,15 +745,19 @@ const s = StyleSheet.create({
     borderTopColor: '#DBEAFE',
   },
   docsBannerLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  docsBannerText: {
+    flexShrink: 1,
   },
   docIconBox: {
     width: 24,
     height: 24,
     borderRadius: 6,
-    backgroundColor: '#FEE2E2',
     alignItems: 'center',
     justifyContent: 'center',
   },

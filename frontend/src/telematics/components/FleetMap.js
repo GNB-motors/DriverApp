@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState, useMemo } from "react";
-import { View, Pressable, StyleSheet } from "react-native";
-import MapView, { Marker, Polyline } from "react-native-maps";
+import { Platform, View, Pressable, StyleSheet } from "react-native";
+import MapView, { Marker, Polyline, UrlTile } from "react-native-maps";
 import { Ionicons } from "@expo/vector-icons";
 import { SvgXml } from "react-native-svg";
-import { AppText, Card, colors, elevation, radius } from "../../components/ui";
+import { AppText, colors, elevation, radius } from "../../components/ui";
 import { mapPoints, trailCoordinates, trailSegments, validCoordinate } from "./mapGeometry";
 import { truckSvg } from "./truckIcon";
-import { markerHeading } from "./liveMap";
+import { LIVE_MAP_STYLE, markerHeading } from "./liveMap";
 import { clusterVehicles } from "./clustering";
+import { OSM_ROAD_MAX_ZOOM, OSM_ROAD_TILE_URL, OsmRoadAttribution } from "./osmRoadTiles";
 
 const EMPTY_TRAIL = [];
 
@@ -64,9 +65,11 @@ export default function FleetMap({
   caption,
   style,
   mapStyle,
+  roadPreview = false,
   children,
 }) {
   const map = useRef(null);
+  const tileUrl = roadPreview ? OSM_ROAD_TILE_URL : null;
   const points = mapPoints(vehicles || []);
   const selection = points.map((point) => point.id).join("|");
   const trailCoords = trailCoordinates(trailPoints);
@@ -86,11 +89,24 @@ export default function FleetMap({
       ...points.map((point) => point.coordinates),
       ...trailCoordinates(trailPoints),
     ];
-    if (coordinates.length)
+    if (coordinates.length === 1) {
+      map.current?.animateToRegion(
+        {
+          latitude: Number(coordinates[0].latitude),
+          longitude: Number(coordinates[0].longitude),
+          latitudeDelta: 0.008,
+          longitudeDelta: 0.008,
+        },
+        300,
+      );
+      return;
+    }
+    if (coordinates.length > 1) {
       map.current?.fitToCoordinates(coordinates, {
         edgePadding: { top: 50, right: 45, bottom: 50, left: 45 },
         animated: true,
       });
+    }
   };
 
   useEffect(() => {
@@ -141,8 +157,8 @@ export default function FleetMap({
       allCoords[0]?.longitude ||
       (activePosition ? activePosition.longitude : 78.9629),
     ),
-    latitudeDelta: allCoords.length ? 0.1 : 12,
-    longitudeDelta: allCoords.length ? 0.1 : 12,
+    latitudeDelta: allCoords.length === 1 ? 0.008 : (allCoords.length ? 0.1 : 12),
+    longitudeDelta: allCoords.length === 1 ? 0.008 : (allCoords.length ? 0.1 : 12),
   };
 
   return (
@@ -150,10 +166,22 @@ export default function FleetMap({
       <MapView
         ref={map}
         style={[styles.map, mapStyle]}
+        mapType={tileUrl && Platform.OS === "android" ? "none" : "standard"}
+        userInterfaceStyle={roadPreview ? "light" : undefined}
+        customMapStyle={roadPreview && !tileUrl ? LIVE_MAP_STYLE : undefined}
+        maxZoomLevel={tileUrl ? OSM_ROAD_MAX_ZOOM : undefined}
         onMapReady={fit}
         initialRegion={defaultCenter}
         onRegionChangeComplete={(next) => setRegion(next)}
       >
+        {tileUrl && (
+          <UrlTile
+            urlTemplate={tileUrl}
+            maximumZ={OSM_ROAD_MAX_ZOOM}
+            shouldReplaceMapContent
+            zIndex={-1}
+          />
+        )}
         {clusteredItems.map((item) => {
           if (item.isCluster) {
             return (
@@ -278,6 +306,7 @@ export default function FleetMap({
         )}
         {children}
       </MapView>
+      {tileUrl && <OsmRoadAttribution />}
       {onExpand && (
         <Pressable
           accessibilityRole="button"

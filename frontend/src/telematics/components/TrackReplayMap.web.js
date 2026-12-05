@@ -4,6 +4,7 @@ import { View, StyleSheet } from "react-native";
 import { GoogleMap, MarkerF, PolylineF, useJsApiLoader } from "@react-google-maps/api";
 import { AppText, Card, colors } from "../../components/ui";
 import { truckSvg } from "./truckIcon";
+import { installOsmRoadMap, OSM_ROAD_MAX_ZOOM, OSM_ROAD_TILE_URL, OsmRoadAttribution } from "./osmRoadTiles";
 import {
   EVENT_STYLES,
   REPLAY_ROUTE,
@@ -28,6 +29,7 @@ const MAP_OPTIONS = {
   maxZoom: 19,
 };
 const VECTOR_OPTIONS = { ...MAP_OPTIONS, renderingType: "VECTOR" };
+const ROAD_OPTIONS = { ...MAP_OPTIONS, maxZoom: OSM_ROAD_MAX_ZOOM };
 
 /** Google polyline options for a solid, dashed or dotted line. */
 function lineOptions({ color, width, dash }, zIndex, opacity = 0.95) {
@@ -96,6 +98,7 @@ export default function TrackReplayMap({
   follow3D = false,
   on3DUnavailable,
   satellite = false,
+  roadPreview = false,
   topInset = 0,
   bottomInset = 0,
   fitRequest = 0,
@@ -109,6 +112,7 @@ export default function TrackReplayMap({
   const [vectorMap, setVectorMap] = useState(null);
   const replay = mode === "replay";
   const in3D = replay && follow3D && Boolean(playhead);
+  const tileUrl = roadPreview && !satellite && !in3D ? OSM_ROAD_TILE_URL : null;
   const map = loadedMap?.in3D === in3D ? loadedMap.instance : null;
   const first3DFrame = useRef(true);
   // GoogleMap re-applies `center`/`zoom` whenever the prop object changes, so
@@ -232,17 +236,20 @@ export default function TrackReplayMap({
   return (
     <View style={[styles.frame, style]}>
       <GoogleMap
-        key={in3D ? "vector" : "standard"}
+        key={in3D ? "vector" : tileUrl ? "osm-road" : "standard"}
         mapContainerStyle={{ width: "100%", height: "100%" }}
         center={initialCamera.current.center}
         zoom={initialCamera.current.zoom}
         mapTypeId={satellite && !in3D ? "hybrid" : "roadmap"}
-        onLoad={(instance) => setLoadedMap({ instance, in3D })}
+        onLoad={(instance) => {
+          if (tileUrl) installOsmRoadMap(instance, window.google.maps, tileUrl);
+          setLoadedMap({ instance, in3D });
+        }}
         onUnmount={(instance) => {
           setLoadedMap((current) => current?.instance === instance ? null : current);
           setVectorMap((current) => current === instance ? null : current);
         }}
-        options={in3D ? VECTOR_OPTIONS : MAP_OPTIONS}
+        options={in3D ? VECTOR_OPTIONS : tileUrl ? ROAD_OPTIONS : MAP_OPTIONS}
       >
         {baseLines}
         {travelled.map((run) => (
@@ -295,6 +302,7 @@ export default function TrackReplayMap({
           />
         )}
       </GoogleMap>
+      {tileUrl && <OsmRoadAttribution />}
     </View>
   );
 }

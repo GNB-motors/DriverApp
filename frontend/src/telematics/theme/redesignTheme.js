@@ -123,3 +123,7 @@ export function firstName(name, fallbackText = 'Driver') {
 }
 
 export const TAB_BAR_CLEARANCE = 104;
+export const FLOATING_TAB_ROW_HEIGHT = 64;
+export const FLOATING_TAB_TOP_PADDING = 6;
+export const floatingTabBarHeight = (bottomInset) =>
+  FLOATING_TAB_ROW_HEIGHT + FLOATING_TAB_TOP_PADDING + 1 + Math.max(bottomInset, 8);
