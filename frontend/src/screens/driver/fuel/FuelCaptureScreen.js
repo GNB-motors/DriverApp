@@ -5,7 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText, Button, Badge, StepProgress, WarningBanner, colors, spacing, radius } from '../../../components/ui';
 import { pickFromCamera, pickFromGallery } from '../../../utils/pickImage';
-import Picker from '../../../components/ui/SelectField';
+import SearchableTruckPicker from '../../../telematics/components/SearchableTruckPicker';
 import { useAuth } from '../../../context/AuthContext';
 import { useDriverVehicle } from '../../../hooks/useDriverVehicle';
 import { scanDocument } from '../../../services/api';
@@ -72,22 +72,17 @@ export default function FuelCaptureScreen({ navigation, route }) {
         <AppText mono variant="small" weight="semibold" muted>{captured}/3</AppText>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <StepProgress variant="segments" total={2} current={1} style={styles.step} />
 
         {isAgent ? (
           <View style={[styles.gap, { marginBottom: 12 }]}>
-            <AppText variant="label" muted>Select Vehicle</AppText>
-            <Picker
-              accessibilityLabel="Select vehicle"
-              selectedValue={selectedVehicleId}
-              onValueChange={(itemValue) => setSelectedVehicleId(itemValue)}
-            >
-              <Picker.Item label="-- Select Vehicle --" value={null} />
-              {vehicles.map(v => (
-                <Picker.Item key={v._id || v.id} label={v.registrationNumber || v.vehicleNumber || 'Unknown'} value={v._id || v.id} />
-              ))}
-            </Picker>
+            <SearchableTruckPicker
+              label="Select Vehicle"
+              vehicles={vehicles}
+              selectedId={selectedVehicleId}
+              onSelect={setSelectedVehicleId}
+            />
           </View>
         ) : (
           <>
