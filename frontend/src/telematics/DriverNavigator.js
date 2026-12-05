@@ -39,7 +39,7 @@ function DriverTabs({ navigation }) {
   if (setup.done && setup.status.checked && !setup.status.ok) return <PermissionLostScreen navigation={navigation} />;
   return <Tab.Navigator tabBar={(props) => <DriverTabBar {...props} />} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: c.bg } }}>
     <Tab.Screen name="Home" component={HomeScreen} />
-    <Tab.Screen name="Navigate" component={NavigateSoonScreen} />
+    <Tab.Screen name="Fuel log" component={Operations.RecordList} initialParams={{ kind: 'fuel' }} />
     <Tab.Screen name="More" component={MoreScreen} />
   </Tab.Navigator>;
 }

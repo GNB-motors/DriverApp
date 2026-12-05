@@ -1,9 +1,10 @@
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { c, r } from './theme';
 import { Txt, useDriverCopy } from './kit';
-import { GridIcon, HomeIcon, NavArrowIcon, PinIcon, WarnIcon } from './icons';
+import { GridIcon, HomeIcon, PinIcon, WarnIcon } from './icons';
 import { useDriverSetup } from './permissions';
 import { useDriverData } from '../telematics/context/DriverDataContext';
 
@@ -46,9 +47,9 @@ export function AppHeader({ navigation, locationOk }) {
 }
 
 const TAB_ICONS = { Home: HomeIcon, More: GridIcon };
-const TAB_LABEL = { Home: 'home', Navigate: 'navigate', More: 'more' };
+const TAB_LABEL = { Home: 'home', 'Fuel log': 'fuelLog', More: 'more' };
 
-/** Floating three-tab bar: Home · Navigate (raised centre button) · More. */
+/** Floating three-tab bar: Home · Fuel log (raised centre button) · More. */
 export function DriverTabBar({ state, navigation }) {
   const { t } = useDriverCopy();
   const insets = useSafeAreaInsets();
@@ -63,10 +64,10 @@ export function DriverTabBar({ state, navigation }) {
             if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
           };
           const label = t(TAB_LABEL[route.name] || 'home');
-          if (route.name === 'Navigate') {
+          if (route.name === 'Fuel log') {
             return (
               <Pressable key={route.key} onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected: focused }} accessibilityLabel={label} style={st.tab}>
-                <View style={[st.raised, { backgroundColor: focused ? c.primary : c.accent }]}><NavArrowIcon color="#fff" /></View>
+                <View style={[st.raised, { backgroundColor: focused ? c.primary : c.accent }]}><MaterialCommunityIcons name="gas-station" size={24} color="#fff" /></View>
                 <Txt size={13} weight={focused ? 'bold' : 'semibold'} color={color}>{label}</Txt>
               </Pressable>
             );
