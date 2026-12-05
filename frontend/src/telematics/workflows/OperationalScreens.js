@@ -19,6 +19,7 @@ import DateField from "./DateField";
 import FuelLogFormScreen from "../../screens/driver/fuel/FuelLogFormScreen";
 import DigiLockerVerifyCard from "../../components/DigiLockerVerifyCard";
 import { useLanguage } from "../../context/LanguageContext";
+import { SUPPORT_CONTACTS, callSupportContact } from "../../services/supportContacts";
 const labels = {
   fuel: "Fuel history",
   bills: "Workshop bills",
@@ -299,6 +300,9 @@ export function RecordList({ navigation, route }) {
   }
   return (
     <Page navigation={navigation} title={labels[kind]} allowEmpty>
+      {kind === "support" && SUPPORT_CONTACTS.map((contact) => (
+        <MenuRow key={contact.phone} title={contact.name} detail={contact.displayPhone} icon="call-outline" onPress={() => callSupportContact(contact)} />
+      ))}
       {kind === "documents" && scope === "personal" && <DigiLockerVerifyCard language={language} callbackUrl={route.params?.digiLockerCallbackUrl} onVerified={() => setRevision((value) => value + 1)} />}
       <Button
         label={`Add ${kind === "documents" ? "document" : kind === "support" ? "support ticket" : kind === "issues" ? "issue" : kind === "bills" ? "workshop bill" : "fuel"}`}

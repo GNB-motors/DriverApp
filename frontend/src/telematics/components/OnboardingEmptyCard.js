@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -15,17 +14,9 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../../components/ui';
+import { SUPPORT_CONTACTS, callSupportContact } from '../../services/supportContacts';
 import { useManagerData } from '../context/ManagerDataContext';
 import { R } from '../theme/redesignTheme';
-
-export const SUPPORT_PHONE = '+918319353177';
-export const SUPPORT_DISPLAY_NAME = 'Dev Gupta';
-
-export function callSupportDesk() {
-  Linking.openURL(`tel:${SUPPORT_PHONE}`).catch(() => {
-    Alert.alert('Support Contact', `Call ${SUPPORT_DISPLAY_NAME} at +91 831 935 3177`);
-  });
-}
 
 /**
  * Reusable quick-action bar for operational empty states (Add Fuel + Call Support).
@@ -54,23 +45,29 @@ export function QuickEmptyActions({
         </Pressable>
       ) : null}
 
-      <Pressable
-        onPress={callSupportDesk}
-        accessibilityRole="button"
-        style={({ pressed }) => [s.quickSupportBtn, pressed && { opacity: 0.9 }]}
-      >
-        <Ionicons name="call-outline" size={17} color={R.blue} />
-        <AppText variant="small" weight="bold" color={R.blue} numberOfLines={1}>
-          Call Support
-        </AppText>
-      </Pressable>
+      <View style={s.quickSupportRow}>
+        {SUPPORT_CONTACTS.map((contact) => (
+          <Pressable
+            key={contact.phone}
+            onPress={() => callSupportContact(contact)}
+            accessibilityRole="button"
+            accessibilityLabel={`Call ${contact.name} at ${contact.displayPhone}`}
+            style={({ pressed }) => [s.quickSupportBtn, pressed && { opacity: 0.9 }]}
+          >
+            <Ionicons name="call-outline" size={17} color={R.blue} />
+            <AppText variant="small" weight="bold" color={R.blue} style={{ flexShrink: 1 }}>
+              {contact.name}
+            </AppText>
+          </Pressable>
+        ))}
+      </View>
     </View>
   );
 }
 
 /**
  * Guided setup card shown whenever an organization has 0 trucks or 0 drivers.
- * Gives direct actions for Add Your First Truck, Add Your First Driver, and Call Dev Gupta.
+ * Gives direct actions for adding trucks, adding drivers, and calling support.
  */
 export function OnboardingEmptyCard({
   navigation,
@@ -209,19 +206,22 @@ export function OnboardingEmptyCard({
           </Pressable>
         ) : null}
 
-        <Pressable
-          onPress={callSupportDesk}
-          accessibilityRole="button"
-          style={({ pressed }) => [s.supportBtn, pressed && { opacity: 0.9 }]}
-        >
-          <View style={s.btnLeft}>
-            <Ionicons name="call-outline" size={19} color="#047857" />
-            <AppText variant="small" weight="bold" color="#047857" style={{ flex: 1 }}>
-              Need Setup Help? Call Dev Gupta
-            </AppText>
-          </View>
-          <Ionicons name="chevron-forward" size={16} color="#047857" />
-        </Pressable>
+        {SUPPORT_CONTACTS.map((contact) => (
+          <Pressable
+            key={contact.phone}
+            onPress={() => callSupportContact(contact)}
+            accessibilityRole="button"
+            style={({ pressed }) => [s.supportBtn, pressed && { opacity: 0.9 }]}
+          >
+            <View style={s.btnLeft}>
+              <Ionicons name="call-outline" size={19} color="#047857" />
+              <AppText variant="small" weight="bold" color="#047857" style={{ flex: 1 }}>
+                Setup help · {contact.name}
+              </AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color="#047857" />
+          </Pressable>
+        ))}
       </View>
 
       {showQuickFuel ? (
@@ -231,6 +231,8 @@ export function OnboardingEmptyCard({
       <Modal
         visible={truckModalOpen}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="slide"
         onRequestClose={() => !submitting && setTruckModalOpen(false)}
       >
@@ -393,9 +395,12 @@ const s = StyleSheet.create({
     gap: 10,
   },
   quickRow: {
-    flexDirection: 'row',
     gap: 10,
     marginTop: 4,
+  },
+  quickSupportRow: {
+    flexDirection: 'row',
+    gap: 10,
   },
   quickPrimaryBtn: {
     flex: 1,
