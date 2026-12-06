@@ -23,7 +23,7 @@ import { CardListSkeleton } from '../components/SkeletonLoader';
 import { OnboardingEmptyCard } from '../components/OnboardingEmptyCard';
 import { useManagerData } from '../context/ManagerDataContext';
 import { pickFromCamera, pickFromGallery } from '../../utils/pickImage';
-import { colors } from '../../theme/tokens';
+import { R } from '../theme/redesignTheme';
 
 // ----------------------------------------------------------------------------
 // DEF Status Configuration (exact parity with web defLedgerStatus.js)
@@ -1406,8 +1406,8 @@ const s = StyleSheet.create({
     backgroundColor: '#F2F6FF',
   },
   headerButtonPrimary: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primary,
+    borderColor: R.blue,
+    backgroundColor: R.blue,
   },
   headerButtonText: {
     color: '#24479C',
@@ -1475,7 +1475,7 @@ const s = StyleSheet.create({
   },
   kpiGrid: {
     flexDirection: 'row',
-    backgroundColor: colors.primary,
+    backgroundColor: R.blue,
     borderRadius: 16,
     paddingVertical: 13,
     overflow: 'hidden',
@@ -1786,7 +1786,7 @@ const s = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: 7,
     borderRadius: 10,
-    backgroundColor: colors.primary,
+    backgroundColor: R.blue,
   },
   logBtnOnCardText: {
     color: '#FFFFFF',
@@ -1981,7 +1981,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#1A56DB',
+    backgroundColor: R.blue,
     paddingVertical: 12,
     borderRadius: 10,
     marginTop: 8,

@@ -424,7 +424,7 @@ const s = StyleSheet.create({
   body: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: 16, gap: 14 },
   hero: {
     flexDirection: 'row', alignItems: 'center', gap: 12, justifyContent: 'space-between',
-    padding: 18, borderRadius: 22, backgroundColor: colors.primary,
+    padding: 18, borderRadius: 22, backgroundColor: R.blue,
   },
   heroCopy: { flex: 1, gap: 4 },
   heroAction: {
@@ -462,7 +462,7 @@ const s = StyleSheet.create({
   toneRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   toneDot: { width: 6, height: 6, borderRadius: 3 },
   seenAction: {
-    minHeight: 46, minWidth: 132, paddingHorizontal: 12, borderRadius: 11, backgroundColor: colors.primary,
+    minHeight: 46, minWidth: 132, paddingHorizontal: 12, borderRadius: 11, backgroundColor: R.blue,
     flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center',
   },
   pressed: { opacity: 0.7 },

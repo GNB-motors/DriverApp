@@ -36,6 +36,7 @@ const en = {
   agreePost: '.',
   staffLogin: 'Owner, manager or field agent? Sign in with password',
   loginWithPassword: 'Login with password',
+  loginWithOtp: 'Login with OTP',
   loginWithPasswordInstead: 'Login with password instead',
 
   otpTitle: 'Enter the code',
@@ -314,6 +315,7 @@ const hi = {
   agreePost: ' मानते हैं।',
   staffLogin: 'मालिक, मैनेजर या फ़ील्ड एजेंट? पासवर्ड से लॉगिन करें',
   loginWithPassword: 'पासवर्ड से लॉगिन करें',
+  loginWithOtp: 'OTP से लॉगिन करें',
   loginWithPasswordInstead: 'इसके बजाय पासवर्ड से लॉगिन करें',
 
   otpTitle: 'कोड डालें',
@@ -592,6 +594,7 @@ const bn = {
   agreePost: ' মেনে নিচ্ছেন।',
   staffLogin: 'মালিক, ম্যানেজার বা ফিল্ড এজেন্ট? পাসওয়ার্ড দিয়ে লগইন করুন',
   loginWithPassword: 'পাসওয়ার্ড দিয়ে লগইন করুন',
+  loginWithOtp: 'OTP দিয়ে লগইন করুন',
   loginWithPasswordInstead: 'পরিবর্তে পাসওয়ার্ড দিয়ে লগইন করুন',
 
   otpTitle: 'কোডটি দিন',

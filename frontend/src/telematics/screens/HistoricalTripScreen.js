@@ -217,7 +217,7 @@ export default function HistoricalTripScreen({ navigation, route }) {
             <View style={[s.map, { height: mapHeight }]}>
               {track?.points.length ? (
                 <>
-                  <TrackReplayMap key={scope} track={track} mode="trail" fitRequest={fitRequest} roadPreview />
+                  <TrackReplayMap key={scope} track={track} mode="trail" fitRequest={fitRequest} />
                   <Pressable style={s.fit} accessibilityRole="button" accessibilityLabel="Fit trip route on map" onPress={() => setFitRequest((value) => value + 1)}>
                     <Ionicons name="scan-outline" size={21} color={R.blue} />
                   </Pressable>

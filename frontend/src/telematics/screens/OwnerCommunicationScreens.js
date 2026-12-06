@@ -24,6 +24,7 @@ import {
   colors,
 } from "../../components/ui";
 import { useAuth } from "../../context/AuthContext";
+import { osmLocationUrl } from "../../utils/osmLocation";
 import { useTelematicsApi } from "../context/TelematicsApiContext";
 import { useManagerData } from "../context/ManagerDataContext";
 import { Choice, RequestState } from "../components/FormControls";
@@ -584,7 +585,7 @@ function MessageItem({ item, user, acknowledge, onExplain }) {
           variant="secondary"
           onPress={() =>
             Linking.openURL(
-              `https://www.google.com/maps/search/?api=1&query=${item.location.lat},${item.location.lng}`,
+              osmLocationUrl(item.location.lat, item.location.lng),
             ).catch(() => {})
           }
         />

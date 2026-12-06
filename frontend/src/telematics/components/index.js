@@ -8,6 +8,7 @@ import dayjs from 'dayjs';
 import { AppText, Card, colors, spacing, radius, elevation } from '../../components/ui';
 import { CardListSkeleton } from './SkeletonLoader';
 import { fleetPaperStatus } from '../services/fleetPapers';
+import { osmLocationUrl } from '../../utils/osmLocation';
 
 const tones = {
   unknown: { label: 'Status unavailable', color: colors.textMuted, background: colors.background, icon: 'help-circle-outline' },
@@ -180,8 +181,8 @@ export function VehicleRow({ vehicle, onPress, now, navigation, paperDigest, pap
     try {
       const lat = vehicle.coordinates?.latitude;
       const lng = vehicle.coordinates?.longitude;
-      const msg = lat && lng
-        ? `Tracking ${vehicle.plate} (${vehicle.status || 'Active'})\nSpeed: ${speed} km/h\nLocation: ${detailedAddress}\nhttps://maps.google.com/?q=${lat},${lng}\nShared via GNB Edge Fleet`
+      const msg = Number.isFinite(lat) && Number.isFinite(lng)
+        ? `Tracking ${vehicle.plate} (${vehicle.status || 'Active'})\nSpeed: ${speed} km/h\nLocation: ${detailedAddress}\n${osmLocationUrl(lat, lng)}\nShared via GNB Edge Fleet`
         : `Vehicle ${vehicle.plate} (${vehicle.status || 'Active'})\nStatus: ${statusSinceText}\nShared via GNB Edge Fleet`;
       await Share.share({
         title: `Live location of ${vehicle.plate}`,

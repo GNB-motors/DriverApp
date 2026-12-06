@@ -1,41 +1,28 @@
 import React from "react";
 import { Linking, StyleSheet, Text } from "react-native";
 
-const configuredUrl = process.env.EXPO_PUBLIC_OSM_ROAD_TILE_URL?.trim();
-const host = configuredUrl?.match(/^https:\/\/([a-z0-9.-]+)(?::\d+)?\/[^\s]+$/i)?.[1];
-const isPublicOsm = /(^|\.)openstreetmap\.org\.?$/i.test(host ?? "");
+// Matches the fleet website's components/map/leafletRoadTiles.js.
+export const OSM_ROAD_MAX_ZOOM = 19;
+export const OSM_ROAD_BACKGROUND = "#DDD";
+export const FLEET_WEB_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+export const OSM_APP_USER_AGENT = "HighwaySahayak/1.0 (com.gnbedge.driverapp; gnbmotors60@gmail.com)";
 
-export const OSM_ROAD_TILE_URL =
-  host && !isPublicOsm && ["{z}", "{x}", "{y}"].every((key) => configuredUrl.includes(key))
-    ? configuredUrl
-    : null;
-
-export const OSM_ROAD_MAX_ZOOM = 18;
-
-export function installOsmRoadMap(map, maps, tileUrl) {
-  const mapType = "osm-road";
-  map.mapTypes.set(mapType, new maps.ImageMapType({
-    name: "OpenStreetMap",
-    tileSize: new maps.Size(256, 256),
-    maxZoom: OSM_ROAD_MAX_ZOOM,
-    getTileUrl({ x, y }, zoom) {
-      const size = 2 ** zoom;
-      if (y < 0 || y >= size) return "";
-      const wrappedX = ((x % size) + size) % size;
-      return tileUrl.replace("{z}", zoom).replace("{x}", wrappedX).replace("{y}", y);
-    },
-  }));
-  map.setMapTypeId(mapType);
-}
-
-export function OsmRoadAttribution() {
+export function OsmRoadAttribution({ topInset = 0 }) {
   return (
     <Text
       accessibilityRole="link"
       onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")}
-      style={styles.attribution}
+      style={[styles.attribution, { top: topInset + 6 }]}
     >
       {"\u00a9 OpenStreetMap contributors"}
+    </Text>
+  );
+}
+
+export function OsmRoadUnavailable({ topInset = 0 }) {
+  return (
+    <Text accessibilityLiveRegion="polite" style={[styles.attribution, { top: topInset + 6 }]}>
+      OpenStreetMap tiles unavailable
     </Text>
   );
 }
@@ -43,7 +30,6 @@ export function OsmRoadAttribution() {
 const styles = StyleSheet.create({
   attribution: {
     position: "absolute",
-    top: 6,
     left: 6,
     paddingHorizontal: 5,
     paddingVertical: 2,
