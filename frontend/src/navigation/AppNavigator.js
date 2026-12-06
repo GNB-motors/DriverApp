@@ -32,8 +32,7 @@ import SplashScreen from '../components/ui/SplashScreen';
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 const tabIcon = (routeName) => ({ color, size }) => { const Icon = NAV_ICONS[routeName] || NAV_ICONS.Home; return <Icon size={size} color={color} />; };
-// Design screens 01–04: splash → language → mobile number → OTP. Drivers sign
-// in by SMS code; owners, managers and field agents keep password sign-in.
+// Design screens 01–04: splash → language → password login (with Login with OTP option).
 function AuthStack({ initialRoute }) {
   return (
     <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
@@ -107,7 +106,7 @@ export default function AppNavigator() {
   const { user, loading, activeOrgId } = useAuth();
   if (!isLoaded || loading) return <SplashScreen />;
   const shell = selectAppShell(user);
-  if (shell === 'login') return <AuthStack initialRoute={onboarded ? 'Mobile login' : 'Intro'} />;
+  if (shell === 'login') return <AuthStack initialRoute={onboarded ? 'Password login' : 'Intro'} />;
   if (shell === 'driver') return <DriverNavigator />;
   if (shell === 'manager') return <ManagerNavigator />;
   if (shell === 'owner') return <OwnerNavigator />;

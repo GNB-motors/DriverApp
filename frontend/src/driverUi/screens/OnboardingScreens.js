@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
+import { AppText, colors } from '../../components/ui';
 import SplashScreen from '../../components/ui/SplashScreen';
+import LoginShell, { TermsAgreement, loginStyles } from '../../screens/onboarding/LoginShell';
+import { R } from '../../telematics/theme/redesignTheme';
 import { c, r } from '../theme';
 import { BackButton, Btn, ErrorLine, Page, TitleBlock, Txt, useDriverCopy } from '../kit';
 import { LanguageIcon, MailIcon } from '../icons';
@@ -44,7 +48,7 @@ export function LanguageScreen({ navigation, route }) {
     await setLanguage(selected);
     if (settings) { navigation.goBack(); return; }
     await completeOnboarding();
-    navigation.navigate('Mobile login');
+    navigation.navigate('Password login');
   };
   return (
     <Page top={settings ? 20 : 56} bottom={32}>
@@ -77,20 +81,15 @@ export function LanguageScreen({ navigation, route }) {
 
 const onlyDigits = (value) => String(value || '').replace(/\D/g, '');
 const formatMobile = (digits) => (digits.length > 5 ? `${digits.slice(0, 5)} ${digits.slice(5)}` : digits);
-const TERMS_URL = process.env.EXPO_PUBLIC_TERMS_URL;
-const PRIVACY_URL = process.env.EXPO_PUBLIC_PRIVACY_URL;
 
-function PolicyLink({ label, url }) {
-  // Shown as a link only when a real URL is configured for this build.
-  if (!url) return <Txt size={13} weight="bold" color={c.primary}>{label}</Txt>;
-  return <Txt size={13} weight="bold" color={c.primary} accessibilityRole="link" onPress={() => Linking.openURL(url).catch(() => {})} style={{ textDecorationLine: 'underline' }}>{label}</Txt>;
-}
+export { TermsAgreement };
 
-/** 03 Login · mobile number. Drivers sign in by SMS code; staff keep password sign-in. */
+/** 03 Login · mobile number + OTP, styled identically to Password login. */
 export function MobileLoginScreen({ navigation, route }) {
   const { t } = useDriverCopy();
   const { sendOtp } = useAuth();
   const [digits, setDigits] = useState(onlyDigits(route.params?.mobile).slice(-10));
+  const [focused, setFocused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const valid = /^[6-9]\d{9}$/.test(digits);
@@ -106,51 +105,91 @@ export function MobileLoginScreen({ navigation, route }) {
     } finally { setBusy(false); }
   };
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Page scroll bottom={32}>
-        <StatusBar style="dark" />
-        {navigation.canGoBack() ? <BackButton onPress={() => navigation.goBack()} /> : null}
-        <TitleBlock title={t('loginTitle')} sub={t('loginSub')} top={28} />
-        <Txt size={14} weight="semibold" color={c.muted} style={{ marginTop: 32 }} nativeID="mobileLabel">{t('mobileLabel')}</Txt>
-        <View style={[st.phoneBox, error ? st.phoneBoxError : null]}>
-          <View style={st.prefix}><Txt size={18} weight="bold">+91</Txt></View>
-          <TextInput
-            value={formatMobile(digits)}
-            onChangeText={(text) => { setDigits(onlyDigits(text).replace(/^0+/, '').slice(0, 10)); setError(''); }}
-            keyboardType="number-pad"
-            inputMode="numeric"
-            textContentType="telephoneNumber"
-            autoComplete="tel-national"
-            maxLength={11}
-            autoFocus
-            returnKeyType="done"
-            onSubmitEditing={submit}
-            accessibilityLabel={t('mobileLabel')}
-            accessibilityLabelledBy="mobileLabel"
-            style={st.phoneInput}
-          />
+    <LoginShell navigation={navigation}>
+      <View style={loginStyles.form}>
+        <View style={loginStyles.fieldGroup}>
+          <AppText variant="small" weight="bold" color={R.ink} nativeID="mobileLabel">
+            {t('mobileLabel')}
+          </AppText>
+          <View
+            style={[
+              loginStyles.inputWrap,
+              focused && loginStyles.inputWrapFocused,
+              error ? st.mobileWrapError : null,
+            ]}
+          >
+            <View style={st.mobilePrefix}>
+              <AppText variant="body" weight="bold" color={R.ink}>+91</AppText>
+            </View>
+            <TextInput
+              value={formatMobile(digits)}
+              onChangeText={(text) => { setDigits(onlyDigits(text).replace(/^0+/, '').slice(0, 10)); setError(''); }}
+              placeholder="98220 41188"
+              placeholderTextColor={R.subtle}
+              keyboardType="number-pad"
+              inputMode="numeric"
+              textContentType="telephoneNumber"
+              autoComplete="tel-national"
+              maxLength={11}
+              autoFocus
+              returnKeyType="go"
+              onSubmitEditing={submit}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              accessibilityLabel={t('mobileLabel')}
+              accessibilityLabelledBy="mobileLabel"
+              style={loginStyles.input}
+            />
+          </View>
+          {error ? (
+            <View style={loginStyles.errorRow}>
+              <Ionicons name="alert-circle" size={16} color={colors.error} />
+              <AppText variant="caption" color={colors.error} style={{ flex: 1 }}>
+                {error}
+              </AppText>
+            </View>
+          ) : (
+            <AppText variant="caption" color={R.muted}>
+              {t('mobileHint')}
+            </AppText>
+          )}
         </View>
-        {error ? <View style={{ marginTop: 10 }}><ErrorLine>{error}</ErrorLine></View> : <Txt size={14} color={c.muted} style={{ marginTop: 10 }}>{t('mobileHint')}</Txt>}
-        <View style={{ flex: 1, minHeight: 32 }} />
-        <Btn label={t('getOtp')} onPress={submit} loading={busy} disabled={!valid} />
+
         <Pressable
-          onPress={() => navigation.navigate('Password login')}
+          onPress={submit}
+          disabled={!valid || busy}
           accessibilityRole="button"
-          style={{ marginTop: 14, paddingVertical: 10, alignItems: 'center' }}
+          style={({ pressed }) => [
+            loginStyles.primaryBtn,
+            (!valid || busy) && loginStyles.primaryBtnDisabled,
+            pressed && valid && !busy && { opacity: 0.9 },
+          ]}
+        >
+          {busy ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <AppText variant="body" weight="bold" color="#FFFFFF" style={loginStyles.primaryLabel}>
+              {t('getOtp')}
+            </AppText>
+          )}
+        </Pressable>
+
+        <Pressable
+          onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Password login'))}
+          accessibilityRole="button"
+          style={({ pressed }) => [loginStyles.switchLinkBtn, pressed && { opacity: 0.75 }]}
           hitSlop={8}
         >
-          <Txt size={15} weight="bold" color={c.primary} center>
+          <AppText variant="body" weight="bold" color={R.blue} style={loginStyles.switchLinkText}>
             {t('loginWithPassword')}
-          </Txt>
+          </AppText>
         </Pressable>
-        <Txt size={13} color={c.muted} center style={{ marginTop: 14 }}>
-          {t('agreePre')}<PolicyLink label={t('terms')} url={TERMS_URL} />{t('and')}<PolicyLink label={t('privacy')} url={PRIVACY_URL} />{t('agreePost')}
-        </Txt>
-        <Pressable onPress={() => navigation.navigate('Password login')} accessibilityRole="button" style={st.staffLink} hitSlop={6}>
-          <Txt size={14} weight="semibold" color={c.primary} center>{t('staffLogin')}</Txt>
-        </Pressable>
-      </Page>
-    </KeyboardAvoidingView>
+      </View>
+
+      <View style={loginStyles.spacer} />
+
+      <TermsAgreement style={loginStyles.termsText} />
+    </LoginShell>
   );
 }
 
@@ -276,11 +315,8 @@ const st = StyleSheet.create({
   radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: c.inputBorder, alignItems: 'center', justifyContent: 'center' },
   radioOn: { borderColor: c.primary },
   radioDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: c.primary },
-  phoneBox: { marginTop: 8, flexDirection: 'row', alignItems: 'center', minHeight: 60, borderRadius: r.xl, backgroundColor: c.surface, borderWidth: 2, borderColor: c.primary, overflow: 'hidden' },
-  phoneBoxError: { borderColor: c.badDot },
-  prefix: { height: 56, justifyContent: 'center', paddingLeft: 16, paddingRight: 14, borderRightWidth: 1, borderRightColor: c.border },
-  phoneInput: { flex: 1, minWidth: 0, height: 56, paddingHorizontal: 14, fontSize: 20, fontWeight: '600', letterSpacing: 0.8, color: c.ink },
-  staffLink: { marginTop: 18, minHeight: 44, justifyContent: 'center' },
+  mobileWrapError: { borderColor: colors.error },
+  mobilePrefix: { paddingRight: 10, borderRightWidth: 1, borderRightColor: R.border },
   otpRow: { flexDirection: 'row', gap: 8 },
   otpBox: { flex: 1, height: 60, borderRadius: r.lg, borderWidth: 1, borderColor: c.inputBorder, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center' },
   otpBoxFocus: { borderWidth: 2, borderColor: c.primary },
