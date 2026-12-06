@@ -1,8 +1,8 @@
 import React, { useState } from "react";
-import { View, Platform, Pressable, StyleSheet } from "react-native";
+import { View, Pressable, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import DateTimePicker from "@react-native-community/datetimepicker";
 import { AppText, colors, radius } from "../../components/ui";
+import CustomCalendarModal from "../../components/ui/CustomCalendarModal";
 
 export default function DateField({
   label,
@@ -39,9 +39,7 @@ export default function DateField({
           accessibilityRole="button"
           accessibilityLabel={label}
           disabled={disabled}
-          onPress={() =>
-            setMode(Platform.OS === "ios" && includeTime ? "datetime" : "date")
-          }
+          onPress={() => setMode("date")}
           style={({ pressed }) => [
             s.box,
             disabled && s.disabled,
@@ -50,13 +48,11 @@ export default function DateField({
         >
           <Ionicons name="calendar-outline" size={18} color={colors.primary} />
           <AppText weight="semibold" numberOfLines={1} style={{ flex: 1 }}>
-            {Platform.OS === "ios" && includeTime && value
-              ? `${dateLabel}, ${timeLabel}`
-              : dateLabel}
+            {dateLabel}
           </AppText>
         </Pressable>
 
-        {includeTime && Platform.OS !== "ios" && (
+        {includeTime && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Change time"
@@ -75,17 +71,16 @@ export default function DateField({
           </Pressable>
         )}
       </View>
-      {mode && (
-        <DateTimePicker
-          value={date}
-          mode={mode}
-          onChange={(event, next) => {
-            setMode(null);
-            if (event.type !== "dismissed" && next)
-              onChange(next.toISOString());
-          }}
-        />
-      )}
+      <CustomCalendarModal
+        visible={!!mode}
+        mode={mode || "date"}
+        value={date}
+        onCancel={() => setMode(null)}
+        onConfirm={(next) => {
+          setMode(null);
+          if (next) onChange(next.toISOString());
+        }}
+      />
     </View>
   );
 }

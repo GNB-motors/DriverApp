@@ -6,7 +6,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as Location from 'expo-location';
 import * as Crypto from 'expo-crypto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import CustomCalendarModal from '../../components/ui/CustomCalendarModal';
 import { useAuth } from '../../context/AuthContext';
 import { useDriverData } from '../../telematics/context/DriverDataContext';
 import { receiptRefuelTime } from '../../telematics/services/fuelReceipt';
@@ -209,15 +209,20 @@ export function ReceiptSheet({ navigation }) {
             </Pressable>
           </View>}
         </View>
-        {picker && Platform.OS !== 'web' ? (
-          <DateTimePicker value={new Date(fields.refuelTime)} mode="date" maximumDate={new Date()} onChange={(event, next) => {
+        <CustomCalendarModal
+          visible={picker && Platform.OS !== 'web'}
+          mode="date"
+          value={fields.refuelTime}
+          maxDate={new Date()}
+          onCancel={() => setPicker(false)}
+          onConfirm={(next) => {
             setPicker(false);
-            if (event.type === 'dismissed' || !next) return;
+            if (!next) return;
             const current = new Date(fields.refuelTime);
-            next.setHours(current.getHours(), current.getMinutes(), 0, 0);
-            change('refuelTime', (next > new Date() ? new Date() : next).toISOString());
-          }} />
-        ) : null}
+            const merged = new Date(next.getFullYear(), next.getMonth(), next.getDate(), current.getHours(), current.getMinutes());
+            change('refuelTime', (merged > new Date() ? new Date() : merged).toISOString());
+          }}
+        />
         {showRate ? (
           <View style={st.fieldRow}>
             <Field label={t('ratePerL')} value={fields.rate} onChangeText={(value) => change('rate', value.replace(/[^\d.]/g, ''))} keyboardType="decimal-pad" editable={!locked} />

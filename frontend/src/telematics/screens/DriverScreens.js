@@ -343,6 +343,7 @@ export function DriverTripLog({ navigation, route }) {
   const [busy, setBusy] = useState(!initialTrip);
   const [error, setError] = useState("");
   const [selectedStopIdx, setSelectedStopIdx] = useState(null);
+  const [resolvedPlaces, setResolvedPlaces] = useState({});
 
   useEffect(() => {
     if (!tripId) return undefined;
@@ -390,6 +391,68 @@ export function DriverTripLog({ navigation, route }) {
     rawStops.push(stop);
   }
   rawStops.sort((a, b) => new Date(a.startAt || 0) - new Date(b.startAt || 0));
+
+  useEffect(() => {
+    let active = true;
+    const missing = rawStops.filter((stop) => {
+      if (stop.place?.name || stop.placeName || stop.address) return false;
+      const lat = Number(stop.lat ?? stop.latitude);
+      const lng = Number(stop.lng ?? stop.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+      const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+      return resolvedPlaces[key] === undefined;
+    });
+    if (!missing.length) return undefined;
+
+    (async () => {
+      const updates = {};
+      const mapsKey =
+        process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ||
+        process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY;
+      for (const stop of missing) {
+        const lat = Number(stop.lat ?? stop.latitude);
+        const lng = Number(stop.lng ?? stop.longitude);
+        const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+        if (updates[key]) continue;
+        let label = "";
+        try {
+          if (Platform.OS !== "web") {
+            const [addr] = await Location.reverseGeocodeAsync({
+              latitude: lat,
+              longitude: lng,
+            }).catch(() => []);
+            if (addr) {
+              const parts = [
+                addr.name && !/^[+-]?\d+(\.\d+)?$/.test(addr.name) ? addr.name : addr.street,
+                addr.district || addr.subregion || addr.city,
+                addr.region,
+              ].filter(Boolean);
+              label = [...new Set(parts)].slice(0, 2).join(", ");
+            }
+          }
+          if (!label && mapsKey) {
+            const res = await fetch(
+              `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${encodeURIComponent(mapsKey)}`,
+            );
+            const json = await res.json();
+            if (json?.status === "OK" && Array.isArray(json.results) && json.results[0]) {
+              label = json.results[0].formatted_address || "";
+            }
+          }
+        } catch {
+          // Ignore reverse geocoding failures; fall back to "Recorded stop".
+        }
+        updates[key] = label || "Recorded stop";
+      }
+      if (active && Object.keys(updates).length) {
+        setResolvedPlaces((prev) => ({ ...prev, ...updates }));
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [rawStops.length, resolvedPlaces]);
 
   const allPoints = (track?.points || [])
     .slice()
@@ -572,11 +635,18 @@ export function DriverTripLog({ navigation, route }) {
           ) : (
             <View style={{ gap: 10 }}>
               {rawStops.map((stop, idx) => {
+                const lat = Number(stop.lat ?? stop.latitude);
+                const lng = Number(stop.lng ?? stop.longitude);
+                const coordKey =
+                  Number.isFinite(lat) && Number.isFinite(lng)
+                    ? `${lat.toFixed(4)},${lng.toFixed(4)}`
+                    : null;
                 const placeName =
                   stop.place?.name ||
-                  (stop.lat != null && stop.lng != null
-                    ? `Stop (${Number(stop.lat).toFixed(3)}, ${Number(stop.lng).toFixed(3)})`
-                    : "Recorded stop");
+                  stop.placeName ||
+                  stop.address ||
+                  (coordKey ? resolvedPlaces[coordKey] : null) ||
+                  "Recorded stop";
                 const dur = stop.dwellMinutes ?? stop.durationMin;
                 const endMs = stopEndMsOf(stop);
                 const endIso = Number.isFinite(endMs)

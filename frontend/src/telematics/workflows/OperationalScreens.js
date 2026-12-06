@@ -1,6 +1,6 @@
 import { captureKindLabel, captureWarnings } from "../services/documentCapture";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Linking, Pressable, StyleSheet, View, Platform } from "react-native";
+import { ActivityIndicator, Alert, Image, Linking, Modal, Pressable, StyleSheet, View, Platform } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import Svg, { Circle, Line, Path, Rect } from "react-native-svg";
@@ -54,8 +54,15 @@ const statusOf = (row, kind) =>
     : kind === "documents"
       ? `${row.isVerified ? "Verified" : "Not verified"}${row.expiryDate ? ` · Expires ${new Date(row.expiryDate).toLocaleDateString()}` : ""}`
       : row.status || row.reviewStatus || "Recorded";
-export function FileLink({ url, label = "Open attached file" }) {
+export function FileLink({ url, mimeType, label = "Open attached file" }) {
   const [error, setError] = useState("");
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [imgLoading, setImgLoading] = useState(true);
+  const [imgFailed, setImgFailed] = useState(false);
+  const isPdf =
+    String(mimeType || "").toLowerCase().includes("pdf") ||
+    /\.pdf($|\?)/i.test(String(url || ""));
+
   return url ? (
     <>
       <Pressable
@@ -66,15 +73,85 @@ export function FileLink({ url, label = "Open attached file" }) {
             setError("File link is unavailable. Refresh this record.");
             return;
           }
-          Linking.openURL(url).catch((failure) => setError(failure.message));
+          setError("");
+          setImgFailed(false);
+          setImgLoading(true);
+          setPreviewOpen(true);
         }}
         style={({ pressed }) => [detailStyles.openFileBtn, pressed && { opacity: 0.9 }]}
       >
-        <Ionicons name="open-outline" size={20} color="#FFFFFF" />
+        <Ionicons name="eye-outline" size={20} color="#FFFFFF" />
         <View style={detailStyles.openFileDivider} />
         <AppText style={detailStyles.openFileText}>{label}</AppText>
       </Pressable>
       {error ? <AppText color={colors.error}>{error}</AppText> : null}
+
+      <Modal
+        visible={previewOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewOpen(false)}
+      >
+        <View style={detailStyles.previewBackdrop}>
+          <View style={detailStyles.previewHeader}>
+            <AppText style={detailStyles.previewTitle}>File preview</AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close preview"
+              onPress={() => setPreviewOpen(false)}
+              style={detailStyles.previewCloseBtn}
+            >
+              <Ionicons name="close" size={22} color="#FFFFFF" />
+            </Pressable>
+          </View>
+
+          <View style={detailStyles.previewBody}>
+            {isPdf && Platform.OS === "web" ? (
+              <iframe
+                src={url}
+                title="Document preview"
+                style={{ width: "100%", height: "100%", border: "none", borderRadius: 12, backgroundColor: "#FFFFFF" }}
+              />
+            ) : !isPdf && !imgFailed ? (
+              <>
+                {imgLoading && (
+                  <ActivityIndicator size="large" color="#FFFFFF" style={{ position: "absolute" }} />
+                )}
+                <Image
+                  source={{ uri: url }}
+                  resizeMode="contain"
+                  style={detailStyles.previewImage}
+                  onLoadStart={() => setImgLoading(true)}
+                  onLoadEnd={() => setImgLoading(false)}
+                  onError={() => {
+                    setImgLoading(false);
+                    setImgFailed(true);
+                  }}
+                />
+              </>
+            ) : (
+              <View style={detailStyles.previewFallback}>
+                <Ionicons name="document-text-outline" size={48} color="#93C5FD" />
+                <AppText style={detailStyles.previewFallbackText}>
+                  {isPdf
+                    ? "PDF preview is not supported inline on this device."
+                    : "Unable to preview this file inline."}
+                </AppText>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    Linking.openURL(url).catch((failure) => setError(failure.message));
+                  }}
+                  style={detailStyles.previewExternalBtn}
+                >
+                  <Ionicons name="open-outline" size={18} color="#FFFFFF" />
+                  <AppText style={detailStyles.openFileText}>Open externally</AppText>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        </View>
+      </Modal>
     </>
   ) : null;
 }
@@ -653,7 +730,7 @@ export function RecordDetail({ navigation, route }) {
           })()}
           {kind === "documents" && (
             <>
-              <FileLink url={record.publicUrl} />
+              <FileLink url={record.publicUrl} mimeType={record.mimeType} />
               {record.captureReview && (
                 <View style={detailStyles.reviewCard}>
                   <View style={detailStyles.reviewTopRow}>
@@ -1811,5 +1888,59 @@ const detailStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.background,
+  },
+  previewBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.94)",
+    paddingTop: 44,
+    paddingBottom: 24,
+    paddingHorizontal: 16,
+  },
+  previewHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+  previewTitle: {
+    color: "#FFFFFF",
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  previewCloseBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "rgba(255, 255, 255, 0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  previewBody: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  previewImage: {
+    width: "100%",
+    height: "100%",
+  },
+  previewFallback: {
+    alignItems: "center",
+    gap: 14,
+    padding: 24,
+  },
+  previewFallbackText: {
+    color: "#E2E8F0",
+    fontSize: 15,
+    textAlign: "center",
+  },
+  previewExternalBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#2563EB",
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 12,
   },
 });
