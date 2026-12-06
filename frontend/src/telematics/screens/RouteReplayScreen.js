@@ -163,7 +163,7 @@ function Scrubber({ track, playheadMs, onSeek, onScrubStart }) {
   );
 }
 
-function RoundButton({ icon, label, onPress, primary = false, size = 34, active = false, showLabel = false }) {
+function RoundButton({ icon, label, onPress, primary = false, size = 34, active = false, caption }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -173,8 +173,8 @@ function RoundButton({ icon, label, onPress, primary = false, size = 34, active 
       onPress={onPress}
       style={[
         styles.round,
-        { width: showLabel ? undefined : size, height: size, borderRadius: size / 2 },
-        showLabel && styles.labeledRound,
+        { width: caption ? undefined : size, height: size, borderRadius: size / 2 },
+        caption && styles.captionedRound,
         primary && styles.roundPrimary,
         active && styles.roundActive,
       ]}
@@ -184,11 +184,7 @@ function RoundButton({ icon, label, onPress, primary = false, size = 34, active 
         size={primary ? 24 : 17}
         color={primary || active ? colors.white : colors.text}
       />
-      {showLabel && (
-        <AppText variant="caption" weight="bold" color={active ? colors.white : colors.text}>
-          {label}
-        </AppText>
-      )}
+      {caption ? <AppText variant="caption" weight="bold" color={active ? colors.white : colors.text}>{caption}</AppText> : null}
     </Pressable>
   );
 }
@@ -233,11 +229,8 @@ export default function RouteReplayScreen({ navigation, route }) {
 
   const [playheadMs, setPlayheadMs] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [speed, setSpeed] = useState(DEFAULT_SPEED);
-  const [follow, setFollow] = useState(true);
+  const [speed, setSpeed] = useState(() => route.params?.autoPlay === false ? DEFAULT_SPEED : PLAYBACK_SPEEDS[0]);
   const [follow3D, setFollow3D] = useState(false);
-  const [cameraNotice, setCameraNotice] = useState(null);
-  const [satellite, setSatellite] = useState(false);
   const [fitRequest, setFitRequest] = useState(0);
   const [headerH, setHeaderH] = useState(0);
   const [footerH, setFooterH] = useState(0);
@@ -254,6 +247,8 @@ export default function RouteReplayScreen({ navigation, route }) {
 
   const track = load.track;
   const hasRoute = Boolean(track && track.points.length > 1);
+  const mapVisible = headerH > 0 && Boolean(track || load.status !== "loading") &&
+    (!hasRoute || footerH > Math.max(insets.bottom, 10) + 48);
 
   // Load the drive for the chosen range.
   useEffect(() => {
@@ -296,10 +291,6 @@ export default function RouteReplayScreen({ navigation, route }) {
           : next.startMs || 0;
         playheadRef.current = start;
         setPlayheadMs(start);
-        if (autoPlayPending.current && next.points.length > 1) {
-          autoPlayPending.current = false;
-          setIsPlaying(true);
-        }
       })
       .catch((error) => {
         if (!active) return;
@@ -309,6 +300,17 @@ export default function RouteReplayScreen({ navigation, route }) {
       active = false;
     };
   }, [vehicleTrackRegistration, preset, custom, reload, branchId, replayFrom, service, tripId, tripScope]);
+
+  useEffect(() => {
+    if (!hasRoute || !mapVisible || load.status !== "ready" || mode !== "replay" || !autoPlayPending.current) return undefined;
+    // Let the map measure the header and playback panel before advancing the first frame.
+    const timer = setTimeout(() => {
+      if (!autoPlayPending.current) return;
+      autoPlayPending.current = false;
+      setIsPlaying(true);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [hasRoute, mapVisible, load.status, mode, track]);
 
   // Playback clock: 1x plays one real minute per second (web rule).
   useEffect(() => {
@@ -326,17 +328,34 @@ export default function RouteReplayScreen({ navigation, route }) {
       playheadRef.current = next;
       setPlayheadMs(next);
       if (next >= track.endMs) setIsPlaying(false);
-    }, TICK_MS);
+    }, follow3D ? 32 : TICK_MS);
     return () => clearInterval(timer);
-  }, [isPlaying, hasRoute, track]);
+  }, [isPlaying, hasRoute, track, follow3D]);
 
   const playhead = useMemo(
     () => (hasRoute ? playheadAt(track, playheadMs) : null),
     [hasRoute, track, playheadMs],
   );
+  const firstReplayPoint = useMemo(() => {
+    if (!track?.points.length) return null;
+    const start = tripTime(replayFrom);
+    if (tripId && Number.isFinite(start) && track.points.length > 1) {
+      return playheadAt(track, Math.min(track.endMs, Math.max(track.startMs, start)));
+    }
+    const { lat, lng } = track.points[0];
+    return { latitude: lat, longitude: lng };
+  }, [replayFrom, track, tripId]);
+  const lastRoutePoint = useMemo(() => {
+    const point = track?.points.at(-1);
+    return point ? { latitude: point.lat, longitude: point.lng } : null;
+  }, [track]);
+  const routePoint = mode === "replay" ? firstReplayPoint : lastRoutePoint;
+  const candidate = routePoint || (load.status !== "loading" ? vehicle?.coordinates : null);
+  const openingPoint = Number.isFinite(candidate?.latitude) && Number.isFinite(candidate?.longitude) ? candidate : null;
   const status = playheadStatus(playhead);
 
   const seek = useCallback((ms) => {
+    autoPlayPending.current = false;
     setIsPlaying(false);
     playheadRef.current = ms;
     setPlayheadMs(ms);
@@ -344,6 +363,7 @@ export default function RouteReplayScreen({ navigation, route }) {
 
   const togglePlay = () => {
     if (!hasRoute) return;
+    autoPlayPending.current = false;
     if (mode !== "replay") setMode("replay");
     // Play on a finished drive starts it over (web rule).
     if (!isPlaying && playheadRef.current >= track.endMs - 1000) {
@@ -361,7 +381,6 @@ export default function RouteReplayScreen({ navigation, route }) {
 
   const openStop = (stop) => {
     setStopsOpen(false);
-    setFollow(true);
     jumpTo(stop.startMs);
   };
 
@@ -385,31 +404,26 @@ export default function RouteReplayScreen({ navigation, route }) {
   const presetShort = RANGE_PRESETS.find((p) => p.key === preset)?.short || "Range";
   const covered = coveredKm(track, playhead);
   const showLegend = mode === "trail" && track && track.kinds.some((k) => k !== "UNKNOWN");
-  const handle3DUnavailable = useCallback(() => {
-    setFollow3D(false);
-    setCameraNotice("3D follow is unavailable on this map.");
-  }, []);
 
   return (
     <View style={styles.screen}>
-      <StatusBar style={satellite ? "light" : "dark"} />
+      <StatusBar style="dark" />
 
       {/* 1. Map, full screen */}
       <View style={StyleSheet.absoluteFill}>
-        <TrackReplayMap
+        {mapVisible && <TrackReplayMap
           track={track}
           mode={mode}
           playhead={mode === "replay" ? playhead : null}
+          openingPoint={openingPoint}
           plate={plate}
-          follow={follow}
           follow3D={follow3D}
-          on3DUnavailable={handle3DUnavailable}
-          satellite={satellite}
+          tileReload={reload}
           topInset={headerH}
           bottomInset={footerH}
           fitRequest={fitRequest}
           onSelectStop={openStop}
-        />
+        />}
       </View>
 
       {/* 2. Header */}
@@ -479,6 +493,7 @@ export default function RouteReplayScreen({ navigation, route }) {
                   onPress={() => {
                     setMode(tab.key);
                     if (tab.key === "trail") {
+                      autoPlayPending.current = false;
                       setIsPlaying(false);
                       setFollow3D(false);
                     }
@@ -506,45 +521,19 @@ export default function RouteReplayScreen({ navigation, route }) {
             setFitRequest((n) => n + 1);
           }}
         />
-        <RoundButton
-          icon="layers-outline"
-          label={satellite ? "Show map view" : "Show satellite view"}
-          size={42}
-          active={satellite}
-          onPress={() => setSatellite((v) => !v)}
-        />
-        {mode === "replay" && !follow3D && (
-          <RoundButton
-            icon="locate-outline"
-            label={follow ? "Stop following the truck" : "Follow the truck"}
-            size={42}
-            active={follow}
-            onPress={() => setFollow((v) => !v)}
-          />
-        )}
         {mode === "replay" && hasRoute && (
           <RoundButton
             icon="navigate-outline"
-            label="3D follow"
-            showLabel
+            label={follow3D ? "Exit 3D follow" : "3D follow"}
+            caption="3D"
             size={42}
             active={follow3D}
-            onPress={() => {
-              setCameraNotice(null);
-              setFollow3D((value) => !value);
-            }}
+            onPress={() => setFollow3D((enabled) => !enabled)}
           />
         )}
         <RoundButton icon="reload" label="Reload route" size={42} onPress={() => setReload((n) => n + 1)} />
       </View>
 
-      {cameraNotice && mode === "replay" && load.status !== "loading" && (
-        <View pointerEvents="none" style={[styles.loadingWrap, { top: headerH + 8 }]}>
-          <View style={styles.loadingPill}>
-            <AppText variant="caption" accessibilityLiveRegion="polite">{cameraNotice}</AppText>
-          </View>
-        </View>
-      )}
       {load.status === "loading" && (
         <View pointerEvents="none" style={[styles.loadingWrap, { top: headerH + 8 }]}>
           <View style={styles.loadingPill}>
@@ -961,10 +950,10 @@ const styles = StyleSheet.create({
   modeTab: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.full },
   modeTabActive: { backgroundColor: "#213EA7" },
   controls: { position: "absolute", alignItems: "flex-end", gap: 8, zIndex: 10 },
-  labeledRound: { flexDirection: "row", gap: 5, paddingHorizontal: 10 },
   round: { backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#E2E6EF", alignItems: "center", justifyContent: "center", ...elevation.sm },
   roundPrimary: { backgroundColor: "#213EA7", borderColor: "#213EA7", ...elevation.md },
   roundActive: { backgroundColor: "#213EA7", borderColor: "#213EA7" },
+  captionedRound: { flexDirection: "row", gap: 4, paddingHorizontal: 9 },
   loadingWrap: { position: "absolute", left: 0, right: 0, alignItems: "center", zIndex: 9 },
   loadingPill: {
     flexDirection: "row",

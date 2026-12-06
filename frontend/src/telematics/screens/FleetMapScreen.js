@@ -21,19 +21,18 @@ import { mapPoints } from "../components/mapGeometry";
 const STATUSES = ["all", "moving", "stopped", "idling", "offline"];
 const matches = (vehicle, query) =>
   `${vehicle.plate} ${vehicle.model}`.toLowerCase().includes(query);
-function MapButton({ icon, label, active = false, onPress }) {
+function MapButton({ icon, label, onPress }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected: active }}
       onPress={onPress}
-      style={[styles.mapButton, active && styles.mapButtonActive]}
+      style={styles.mapButton}
     >
       <Ionicons
         name={icon}
         size={20}
-        color={active ? colors.white : colors.text}
+        color={colors.text}
       />
     </Pressable>
   );
@@ -50,7 +49,6 @@ export default function FleetMapScreen({ navigation, route }) {
   }, [route.params?.filter]);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState(null);
-  const [satellite, setSatellite] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [footerHeight, setFooterHeight] = useState(0);
   const located = useMemo(() => mapPoints(data?.vehicles || []), [data]);
@@ -84,7 +82,7 @@ export default function FleetMapScreen({ navigation, route }) {
   };
   return (
     <View style={styles.screen}>
-      <StatusBar style={satellite ? "light" : "dark"} />
+      <StatusBar style="dark" />
       {headerHeight > 0 && footerHeight > 0 && (
         <LiveFleetMap
           ref={map}
@@ -92,7 +90,6 @@ export default function FleetMapScreen({ navigation, route }) {
           selectedId={selectedId}
           onSelectVehicle={select}
           onClearSelection={() => setSelectedId(null)}
-          satellite={satellite}
           topInset={headerHeight}
           bottomInset={footerHeight}
         />
@@ -189,12 +186,6 @@ export default function FleetMapScreen({ navigation, route }) {
           icon="scan-outline"
           label="Fit trucks on map"
           onPress={() => map.current?.showFleet()}
-        />
-        <MapButton
-          icon="layers-outline"
-          label={satellite ? "Show map view" : "Show satellite view"}
-          active={satellite}
-          onPress={() => setSatellite(!satellite)}
         />
       </View>
       <View
@@ -341,7 +332,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     ...elevation.md,
   },
-  mapButtonActive: { backgroundColor: colors.primary },
   footer: { position: "absolute", left: 0, right: 0, bottom: 0 },
   card: {
     gap: spacing.md,
