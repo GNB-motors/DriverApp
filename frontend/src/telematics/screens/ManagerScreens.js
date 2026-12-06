@@ -7,6 +7,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Easing,
   FlatList,
   KeyboardAvoidingView,
   Linking,
@@ -497,32 +499,69 @@ export function ManagerLive({ navigation }) {
     scroll.timer = setTimeout(finishCarouselScroll, 160);
   };
 
+  const hasFleetZero = !loading && Boolean(data) && allVehicles.length === 0;
+  const compactSheetHeight = hasFleetZero
+    ? Math.min(300 + insets.bottom, Math.round(windowHeight * 0.45))
+    : Math.min(
+        (vehicles.length ? 304 : 256) + insets.bottom,
+        Math.round(windowHeight * (vehicles.length ? 0.64 : 0.48)),
+      );
+  const expandedSheetHeight = Math.max(compactSheetHeight, Math.min(540 + insets.bottom, Math.round(windowHeight * 0.66)));
+  const activeSheetHeight = sheetExpanded ? expandedSheetHeight : compactSheetHeight;
+  const [animatedSheetHeight] = useState(() => new Animated.Value(compactSheetHeight));
+  const controlsBottom = useMemo(() => Animated.add(animatedSheetHeight, 12), [animatedSheetHeight]);
+
+  useEffect(() => {
+    animatedSheetHeight.setValue(activeSheetHeight);
+    return () => animatedSheetHeight.stopAnimation();
+  }, [activeSheetHeight, animatedSheetHeight]);
+
   const showSheetView = useCallback((expanded) => {
-    if (sheetExpanded === expanded) return;
     clearTimeout(scroll.timer);
     scroll.dragging = false;
-    if (expanded) {
-      scroll.offset = 0;
-      listScrollOffset.current = 0;
-    }
-    setSheetExpanded(expanded);
-  }, [scroll, sheetExpanded]);
+    Animated.timing(animatedSheetHeight, {
+      toValue: expanded ? expandedSheetHeight : compactSheetHeight,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start(({ finished }) => {
+      if (!finished || sheetExpanded === expanded) return;
+      if (expanded) {
+        scroll.offset = 0;
+        listScrollOffset.current = 0;
+      }
+      setSheetExpanded(expanded);
+    });
+  }, [animatedSheetHeight, compactSheetHeight, expandedSheetHeight, scroll, sheetExpanded]);
 
   const sheetPanResponder = useMemo(
-    () =>
-      PanResponder.create({
+    () => {
+      let dragStartHeight = activeSheetHeight;
+      let dragStartY = 0;
+      const draggedHeight = (dy) => dragStartHeight - (dy - dragStartY);
+      return PanResponder.create({
         onMoveShouldSetPanResponderCapture: (_, gs) =>
           Math.abs(gs.dy) > Math.max(10, Math.abs(gs.dx)) &&
           (sheetExpanded ? gs.dy > 0 : gs.dy < 0),
-        onPanResponderRelease: (_, gs) => {
-          if (!sheetExpanded && (gs.dy < -24 || gs.vy < -0.35)) {
-            showSheetView(true);
-          } else if (sheetExpanded && (gs.dy > 24 || gs.vy > 0.35)) {
-            showSheetView(false);
-          }
+        onPanResponderGrant: (_, gs) => {
+          dragStartY = gs.dy;
+          animatedSheetHeight.stopAnimation((height) => { dragStartHeight = height; });
+          clearTimeout(scroll.timer);
         },
-      }),
-    [sheetExpanded, showSheetView],
+        onPanResponderMove: (_, gs) => {
+          const height = Math.min(expandedSheetHeight, Math.max(compactSheetHeight, draggedHeight(gs.dy)));
+          animatedSheetHeight.setValue(height);
+        },
+        onPanResponderRelease: (_, gs) => {
+          const projectedHeight = draggedHeight(gs.dy) - gs.vy * 110;
+          const travel = expandedSheetHeight - compactSheetHeight;
+          const snapThreshold = compactSheetHeight + travel * (sheetExpanded ? 0.58 : 0.42);
+          showSheetView(projectedHeight >= snapThreshold);
+        },
+        onPanResponderTerminate: () => showSheetView(sheetExpanded),
+      });
+    },
+    [activeSheetHeight, animatedSheetHeight, compactSheetHeight, expandedSheetHeight, scroll, sheetExpanded, showSheetView],
   );
   const sheetBodyGestures = {
     ...sheetPanResponder.panHandlers,
@@ -531,19 +570,6 @@ export function ManagerLive({ navigation }) {
       sheetPanResponder.panHandlers.onMoveShouldSetResponderCapture(event),
   };
 
-  const compactSheetHeight = Math.min(
-    (vehicles.length ? 304 : 256) + insets.bottom,
-    Math.round(windowHeight * (vehicles.length ? 0.64 : 0.48)),
-  );
-  const expandedSheetHeight = Math.min(
-    540 + insets.bottom,
-    Math.round(windowHeight * 0.66),
-  );
-  const sheetHeight = sheetExpanded ? expandedSheetHeight : compactSheetHeight;
-  const hasFleetZero = !loading && Boolean(data) && allVehicles.length === 0;
-  const activeSheetHeight = hasFleetZero && !sheetExpanded
-    ? Math.min(300 + insets.bottom, Math.round(windowHeight * 0.45))
-    : sheetHeight;
   const mapTopInset = Math.min(insets.top + 104, Math.round(mapLayout.height * 0.28));
   const mapBottomInset = Math.max(0, Math.min(activeSheetHeight + 12, mapLayout.height - mapTopInset - 96));
 
@@ -728,9 +754,9 @@ export function ManagerLive({ navigation }) {
       </View>
 
       {/* Map controls floating right above the sheet */}
-      <View
+      <Animated.View
         pointerEvents="box-none"
-        style={[s.liveMapControls, { bottom: activeSheetHeight + 12 }]}
+        style={[s.liveMapControls, { bottom: controlsBottom }]}
       >
         {mapVehicles.length > 0 ? (
           <Pressable
@@ -757,14 +783,14 @@ export function ManagerLive({ navigation }) {
         >
           <Ionicons name="expand-outline" size={18} color={R.ink} />
         </Pressable>
-      </View>
+      </Animated.View>
 
       {/* Collapsible & Swipable Bottom Sheet (map-first by default, horizontal swipe cards) */}
-      <View
+      <Animated.View
         style={[
           s.liveSheet,
           {
-            height: activeSheetHeight,
+            height: animatedSheetHeight,
             paddingBottom: TAB_BAR_CLEARANCE + insets.bottom,
           },
         ]}
@@ -929,7 +955,7 @@ export function ManagerLive({ navigation }) {
             </View>
           )}
         </View>
-      </View>
+      </Animated.View>
 
       <DrivingSafetySheet
         visible={!!safetyTarget}
@@ -1196,7 +1222,6 @@ export function VehicleDetail({ navigation, route }) {
                 <View style={s.truckMapBox}>
                   <FleetMap
                     vehicles={[vehicle]}
-                    roadPreview
                     caption={false}
                     style={{ borderRadius: 0 }}
                     mapStyle={{ width: '100%', height: 230 }}
@@ -1902,6 +1927,7 @@ export function AlertDetail({ navigation, route }) {
             loading={busy}
             disabled={alert.acknowledged}
             onPress={acknowledge}
+            style={!alert.acknowledged && { backgroundColor: R.blue }}
           />
         </>
       ) : (
