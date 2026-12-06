@@ -25,6 +25,7 @@ export function QuickEmptyActions({
   navigation,
   onAddFuel,
   showAddFuel = true,
+  showSupport = true,
   style,
 }) {
   return (
@@ -45,22 +46,24 @@ export function QuickEmptyActions({
         </Pressable>
       ) : null}
 
-      <View style={s.quickSupportRow}>
-        {SUPPORT_CONTACTS.map((contact) => (
-          <Pressable
-            key={contact.phone}
-            onPress={() => callSupportContact(contact)}
-            accessibilityRole="button"
-            accessibilityLabel={`Call ${contact.name} at ${contact.displayPhone}`}
-            style={({ pressed }) => [s.quickSupportBtn, pressed && { opacity: 0.9 }]}
-          >
-            <Ionicons name="call-outline" size={17} color={R.blue} />
-            <AppText variant="small" weight="bold" color={R.blue} style={{ flexShrink: 1 }}>
-              {contact.name}
-            </AppText>
-          </Pressable>
-        ))}
-      </View>
+      {showSupport && (
+        <View style={s.quickSupportRow}>
+          {SUPPORT_CONTACTS.map((contact) => (
+            <Pressable
+              key={contact.phone}
+              onPress={() => callSupportContact(contact)}
+              accessibilityRole="button"
+              accessibilityLabel={`Call ${contact.name} at ${contact.displayPhone}`}
+              style={({ pressed }) => [s.quickSupportBtn, pressed && { opacity: 0.9 }]}
+            >
+              <Ionicons name="call-outline" size={17} color={R.blue} />
+              <AppText variant="small" weight="bold" color={R.blue} style={{ flexShrink: 1 }}>
+                {contact.name}
+              </AppText>
+            </Pressable>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -77,6 +80,7 @@ export function OnboardingEmptyCard({
   subtitle,
   compact = false,
   showQuickFuel = false,
+  showSupport = true,
   onAddFuel,
   style,
 }) {
@@ -206,7 +210,7 @@ export function OnboardingEmptyCard({
           </Pressable>
         ) : null}
 
-        {SUPPORT_CONTACTS.map((contact) => (
+        {showSupport && SUPPORT_CONTACTS.map((contact) => (
           <Pressable
             key={contact.phone}
             onPress={() => callSupportContact(contact)}
@@ -225,7 +229,7 @@ export function OnboardingEmptyCard({
       </View>
 
       {showQuickFuel ? (
-        <QuickEmptyActions navigation={navigation} onAddFuel={onAddFuel} />
+        <QuickEmptyActions navigation={navigation} onAddFuel={onAddFuel} showSupport={showSupport} />
       ) : null}
 
       <Modal

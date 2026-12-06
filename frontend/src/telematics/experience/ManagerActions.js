@@ -503,6 +503,7 @@ export function ManagerActionHome({ navigation }) {
                 missingTrucks={vehicles.length === 0}
                 missingDrivers={(data?.drivers || []).length === 0}
                 showQuickFuel
+                showSupport={false}
               />
             ) : (
               <View style={{ gap: 10 }}>
@@ -519,7 +520,7 @@ export function ManagerActionHome({ navigation }) {
                     </AppText>
                   </View>
                 </View>
-                <QuickEmptyActions navigation={navigation} />
+                <QuickEmptyActions navigation={navigation} showSupport={false} />
               </View>
             )
           ) : (
