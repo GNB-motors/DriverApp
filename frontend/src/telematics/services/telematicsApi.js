@@ -1,4 +1,3 @@
-import { ALERT_TITLES, alertSeverity } from "./alertMetadata";
 import axios from "axios";
 import { appLoginUrl } from "./authEndpoint";
 
@@ -301,29 +300,53 @@ export function createTelematicsApi({
     to,
   } = {}) {
     const payload = (
-      await get("/owner-alerts", {
-        params: { page, limit: 30, acknowledged, vehicle, type, from, to },
+      await get("/alert-inbox", {
+        params: { status: "ALL" },
         headers: headersFor(branchId),
       })
     ).data;
-    if (!Array.isArray(payload?.records) || !Number.isFinite(payload.total))
-      throw new Error("Invalid owner alerts response.");
+    if (!Array.isArray(payload?.items))
+      throw new Error("Invalid alert inbox response.");
+    const records = payload.items
+      .filter(
+        (item) =>
+          (acknowledged == null ||
+            (item.status === "ACKNOWLEDGED") === acknowledged) &&
+          (!vehicle || item.subjectKey === vehicle) &&
+          (!type ||
+            item.condition === type ||
+            item.sources?.some((source) => source.code === type)) &&
+          (!from || Date.parse(item.lastSeenAt) >= Date.parse(from)) &&
+          (!to || Date.parse(item.lastSeenAt) <= Date.parse(to)),
+      )
+      .map((item) => ({
+        ...normalize(item),
+        type: item.sources?.[0]?.code || item.condition,
+        title: item.label || "Alert",
+        description:
+          item.sources
+            ?.map((source) => source.detail)
+            .filter(Boolean)
+            .join("\n") || item.wants,
+        vehicleNumber:
+          item.subjectKey &&
+          item.subjectKey !== "ORG" &&
+          !item.subjectKey.includes(":")
+            ? item.subjectKey
+            : null,
+        acknowledged: item.status === "ACKNOWLEDGED",
+        severity: item.severity,
+        createdAt: item.lastSeenAt,
+      }));
     return {
-      ...payload,
-      records: payload.records.map((row) => ({
-        ...normalize(row),
-        title:
-          ALERT_TITLES[row.type] ||
-          row.type?.replace(/_/g, " ") ||
-          "Fleet alert",
-        description: row.message,
-        vehicleNumber: row.vehicleNumber,
-        acknowledged: !!row.acknowledged,
-        severity: alertSeverity(row.type),
-        createdAt: row.at,
-      })),
+      records: records.slice((page - 1) * 30, page * 30),
+      total: records.length,
+      unacknowledgedCount: records.filter((row) => !row.acknowledged).length,
+      page,
+      totalPages: Math.max(1, Math.ceil(records.length / 30)),
     };
   }
+
   async function listPositions(branchId) {
     const payload = (
       await get("/livetracking/positions", { headers: headersFor(branchId) })
@@ -777,7 +800,7 @@ export function createTelematicsApi({
       }
       return (
         await client.put(
-          `/owner-alerts/${encodeURIComponent(id)}/ack`,
+          `/alert-inbox/${encodeURIComponent(id)}/ack`,
           {},
           { headers: headersFor(branchId) },
         )

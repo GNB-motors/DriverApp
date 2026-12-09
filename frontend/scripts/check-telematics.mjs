@@ -87,23 +87,22 @@ axios.defaults.adapter = async (config) => {
       status: 200,
       config,
     };
-  if (config.url === "/owner-alerts")
+  if (config.url === "/alert-inbox")
     return {
       data: {
         data: {
-          records: [
-            {
-              id: "owner-alert",
-              type: "FUEL_SIPHON_SUSPECTED",
-              message: "Review fuel",
-              acknowledged: false,
-              vehicleNumber: "REG",
-            },
-          ],
-          total: 71,
-          unacknowledgedCount: 51,
-          page: config.params.page,
-          totalPages: 3,
+          items: Array.from({ length: 71 }, (_, i) => ({
+            id: i === 0 ? "owner-alert" : `alert-${i}`,
+            label: "Review fuel",
+            condition: "FUEL_RISK",
+            wants: "Review fuel",
+            status: i < 51 ? "OPEN" : "ACKNOWLEDGED",
+            severity: "critical",
+            subjectKey: "REG",
+            sources: [{ code: "FUEL_SIPHON_SUSPECTED", detail: "Review fuel" }],
+          })),
+          openCount: 51,
+          criticalCount: 51,
         },
       },
       status: 200,
@@ -178,27 +177,25 @@ assert.equal(fleet.alerts[0].severity, "critical");
 assert.equal(fleet.alertFeed.unacknowledgedCount, 51);
 assert.equal(fleet.alertFeed.totalPages, 3);
 const alertRequest = requests.find(
-  (request) => request.url === "/owner-alerts",
+  (request) => request.url === "/alert-inbox",
 );
-assert.equal(alertRequest.params.page, 1);
-assert.equal(alertRequest.params.limit, 30);
+assert.deepEqual(alertRequest.params, { status: "ALL" });
 assert.equal(alertRequest.headers["X-Branch-Id"], "branch-1");
 const positionRequest = requests.find(
   (request) => request.url === "/livetracking/positions",
 );
 assert.equal(positionRequest.params, undefined);
 assert.equal(positionRequest.headers["X-Branch-Id"], "branch-1");
-assert.ok(!requests.some((request) => request.url === "/alert-inbox"));
+assert.ok(!requests.some((request) => request.url === "/owner-alerts"));
 await fleetService.listOwnerAlerts({
   branchId: "branch-1",
   page: 2,
   acknowledged: false,
   type: "FUEL_SIPHON_SUSPECTED",
 });
-assert.equal(requests.at(-1).params.page, 2);
-assert.equal(requests.at(-1).params.acknowledged, false);
+assert.deepEqual(requests.at(-1).params, { status: "ALL" });
 await fleetService.acknowledgeAlert("owner-alert", { branchId: "branch-1" });
-assert.equal(requests.at(-1).url, "/owner-alerts/owner-alert/ack");
+assert.equal(requests.at(-1).url, "/alert-inbox/owner-alert/ack");
 assert.equal(requests.at(-1).headers["X-Branch-Id"], "branch-1");
 axios.defaults.adapter = async (config) => {
   const payload =

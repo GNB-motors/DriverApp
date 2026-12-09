@@ -111,10 +111,7 @@ const { default: axios } = await import("axios");
 const calls = [];
 axios.defaults.adapter = async (config) => {
   calls.push(config);
-  if (
-    config.url === "/livetracking/positions" ||
-    config.url === "/owner-alerts"
-  )
+  if (config.url === "/livetracking/positions")
     return { status: 200, config, data: { data: { records: [], total: 0 } } };
   return { status: 200, config, data: { data: { items: [], total: 0 } } };
 };

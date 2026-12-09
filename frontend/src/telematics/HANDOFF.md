@@ -56,10 +56,10 @@ matching, marker details, search/status filters and recorded 24-hour trails are
 wired. Trail gaps are not connected. Position polling runs every 30 seconds in
 the foreground and stops on background/unmount/account changes.
 
-The Alerts tab uses the actual `/owner-alerts` feed, with page navigation,
-acknowledgement state, type/vehicle and 7/30/90-day filters. Pending badges use
-the server count. Ack targets `/owner-alerts/:id/ack`. The operational inbox is
-a different endpoint and is not a replacement for this feed.
+The Alerts tab reads the consolidated `/alert-inbox` feed. Branch headers,
+client-side pagination, acknowledgement state and type/vehicle/date filters
+are preserved. Review targets `/alert-inbox/:id/ack` using the grouped item id.
+The retired Owner Alerts and Fleet Alerts APIs are no longer required.
 
 Backend branch deployment is required for new branch enforcement. Real-account
 parity and physical-device map verification remain pending; no deployment is

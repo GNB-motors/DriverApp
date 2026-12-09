@@ -56,7 +56,7 @@ axios.defaults.adapter = async (config) => {
   else if (config.url === '/fuel-logs') data = [];
   else if (config.url === '/fleet/workflows/drivers') data = { items: [], total: 0 };
   else if (config.url === '/livetracking/positions') data = { records: [] };
-  else if (config.url === '/owner-alerts') data = { records: [], total: 0 };
+  else if (config.url === '/alert-inbox') data = { items: [], openCount: 0, criticalCount: 0 };
   else if (config.url === '/def-ledger') data = { claimsTracked: true, vehicles: [{ registrationNumber: 'TEST', telemetryDefL: 12 }], totals: { telemetryDefL: 12 } };
   else if (config.url.endsWith('/track')) data = { points: [{ lat: 22, lng: 88 }, { lat: 23, lng: 89, gap: true }] };
   else if (config.url === '/auto-trips/trip') data = { _id: 'trip', pickup: { name: 'Origin' }, drop: { name: 'Destination' }, stops: [{ _id: 'stop' }] };
