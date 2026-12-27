@@ -1,7 +1,7 @@
 import { DriverCrewCard } from "./CrewScreens";
 import PushSettings from '../../components/PushSettings';
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Pressable, StyleSheet, Alert, Animated } from 'react-native';
+import { View, Pressable, StyleSheet, Alert, Animated, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as Crypto from 'expo-crypto';
