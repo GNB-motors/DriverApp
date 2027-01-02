@@ -2,7 +2,7 @@
   "expo": {
     "name": "driver-app",
     "slug": "driver-app",
-    "version": "1.0.1",
+    "version": "2.0.0",
     "scheme": [
       "gnbedge",
       "digilockerapp"
@@ -51,6 +51,7 @@
       "package": "com.gnbedge.driverapp"
     },
     "plugins": [
+      ["expo-notifications", { "sounds": ["./assets/parking_buzzer.wav"] }],
       [
         "expo-location",
         {

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState, useEffect } from "react";
 import { View, Pressable, ScrollView, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -15,36 +15,40 @@ import {
 import { useManagerData } from "../context/ManagerDataContext";
 import { FreshnessChip, StatusChip } from "../components";
 import LiveFleetMap from "../components/LiveFleetMap";
+import VehicleLiveActions from "../components/VehicleLiveActions";
 import { statusColor } from "../components/liveMap";
 import { mapPoints } from "../components/mapGeometry";
 const STATUSES = ["all", "moving", "stopped", "idling", "offline"];
 const matches = (vehicle, query) =>
   `${vehicle.plate} ${vehicle.model}`.toLowerCase().includes(query);
-function MapButton({ icon, label, active = false, onPress }) {
+function MapButton({ icon, label, onPress }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected: active }}
       onPress={onPress}
-      style={[styles.mapButton, active && styles.mapButtonActive]}
+      style={styles.mapButton}
     >
       <Ionicons
         name={icon}
         size={20}
-        color={active ? colors.white : colors.text}
+        color={colors.text}
       />
     </Pressable>
   );
 }
 export default function FleetMapScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
-  const { data } = useManagerData();
+  const { data, branchId } = useManagerData();
   const map = useRef(null);
   const [filter, setFilter] = useState(route.params?.filter || "all");
+  useEffect(() => {
+    if (route.params?.filter) {
+      setFilter(route.params.filter);
+    }
+  }, [route.params?.filter]);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState(null);
-  const [satellite, setSatellite] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [footerHeight, setFooterHeight] = useState(0);
   const located = useMemo(() => mapPoints(data?.vehicles || []), [data]);
@@ -78,7 +82,7 @@ export default function FleetMapScreen({ navigation, route }) {
   };
   return (
     <View style={styles.screen}>
-      <StatusBar style={satellite ? "light" : "dark"} />
+      <StatusBar style="dark" />
       {headerHeight > 0 && footerHeight > 0 && (
         <LiveFleetMap
           ref={map}
@@ -86,7 +90,6 @@ export default function FleetMapScreen({ navigation, route }) {
           selectedId={selectedId}
           onSelectVehicle={select}
           onClearSelection={() => setSelectedId(null)}
-          satellite={satellite}
           topInset={headerHeight}
           bottomInset={footerHeight}
         />
@@ -121,52 +124,51 @@ export default function FleetMapScreen({ navigation, route }) {
             returnKeyType="search"
           />
         </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.chips}
-        >
+        <View style={styles.chipsRow}>
           {STATUSES.map((status) => {
             const active = filter === status;
+            const count = counts[status] ?? 0;
+            const sColor = status !== "all" ? statusColor(status) : colors.primary;
             return (
               <Pressable
                 key={status}
                 accessibilityRole="button"
-                accessibilityLabel={`${status}: ${counts[status]} trucks`}
+                accessibilityLabel={`${status}: ${count} trucks`}
                 accessibilityState={{ selected: active }}
                 onPress={() => setFilter(status)}
                 style={[styles.chip, active && styles.chipActive]}
               >
-                {status !== "all" && (
-                  <View
-                    style={[
-                      styles.dot,
-                      { backgroundColor: statusColor(status) },
-                      active && styles.dotActive,
-                    ]}
-                  />
-                )}
+                <View style={styles.chipTopRow}>
+                  {status !== "all" && (
+                    <View
+                      style={[
+                        styles.dot,
+                        { backgroundColor: active ? colors.white : sColor },
+                      ]}
+                    />
+                  )}
+                  <AppText
+                    variant="caption"
+                    weight={active ? "bold" : "semibold"}
+                    color={active ? colors.white : colors.textMuted}
+                    style={styles.chipLabel}
+                    numberOfLines={1}
+                  >
+                    {status === "all" ? "All" : status.charAt(0).toUpperCase() + status.slice(1)}
+                  </AppText>
+                </View>
                 <AppText
                   variant="small"
-                  weight="semibold"
+                  weight="extrabold"
                   color={active ? colors.white : colors.text}
-                  style={styles.capitalize}
+                  style={styles.chipCount}
                 >
-                  {status}
-                </AppText>
-                <AppText
-                  variant="small"
-                  weight="semibold"
-                  mono
-                  color={active ? colors.onPrimaryMuted : colors.textMuted}
-                >
-                  {counts[status]}
+                  {count}
                 </AppText>
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
       </View>
       <View
         pointerEvents="box-none"
@@ -184,12 +186,6 @@ export default function FleetMapScreen({ navigation, route }) {
           icon="scan-outline"
           label="Fit trucks on map"
           onPress={() => map.current?.showFleet()}
-        />
-        <MapButton
-          icon="layers-outline"
-          label={satellite ? "Show map view" : "Show satellite view"}
-          active={satellite}
-          onPress={() => setSatellite(!satellite)}
         />
       </View>
       <View
@@ -248,10 +244,16 @@ export default function FleetMapScreen({ navigation, route }) {
               </AppText>
               <FreshnessChip updatedAt={selected.updatedAt} />
             </View>
+            <VehicleLiveActions key={`${branchId}:${selected.id}`} vehicle={selected} navigation={navigation} />
             <Button
               label="View truck details"
+              variant="secondary"
               onPress={() =>
-                navigation.navigate("Vehicle detail", { id: selected.id })
+                navigation.navigate("Vehicle detail", {
+                  id: selected.id,
+                  plate: selected.plate,
+                  vehicle: selected,
+                })
               }
             />
           </View>
@@ -277,20 +279,48 @@ const styles = StyleSheet.create({
   header: { position: "absolute", top: 0, left: 0, right: 0, gap: spacing.sm },
   searchRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   search: elevation.md,
-  chips: { flexDirection: "row", gap: spacing.sm, paddingBottom: spacing.sm },
-  chip: {
+  chipsRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    minHeight: 40,
-    paddingHorizontal: 14,
-    borderRadius: radius.full,
+    justifyContent: "space-between",
+    gap: 4,
+    paddingBottom: spacing.xs,
+    width: "100%",
+  },
+  chip: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 6,
+    paddingHorizontal: 2,
+    borderRadius: radius.md,
     backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.hairline,
     ...elevation.sm,
   },
-  chipActive: { backgroundColor: colors.primary },
-  dot: { width: 8, height: 8, borderRadius: radius.full },
-  dotActive: { borderWidth: 1.5, borderColor: colors.white },
+  chipActive: {
+    backgroundColor: "#213EA7",
+    borderColor: "#213EA7",
+    ...elevation.md,
+  },
+  chipTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 3,
+  },
+  dot: { width: 6, height: 6, borderRadius: 3 },
+  chipLabel: {
+    fontSize: 10,
+    lineHeight: 13,
+  },
+  chipCount: {
+    fontSize: 13,
+    lineHeight: 16,
+    marginTop: 1,
+  },
   capitalize: { textTransform: "capitalize" },
   controls: { position: "absolute", gap: spacing.sm },
   mapButton: {
@@ -302,7 +332,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     ...elevation.md,
   },
-  mapButtonActive: { backgroundColor: colors.primary },
   footer: { position: "absolute", left: 0, right: 0, bottom: 0 },
   card: {
     gap: spacing.md,

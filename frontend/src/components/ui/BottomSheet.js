@@ -21,7 +21,7 @@ export default function BottomSheet({ visible, onClose, scrim = 'light', showHan
   const scrimColor = scrim === 'dark' ? 'rgba(18,18,20,0.66)' : 'rgba(18,18,20,0.48)';
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <KeyboardAvoidingView style={styles.fill} enabled={avoidKeyboard} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={[styles.scrim, { backgroundColor: scrimColor }]} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button" />
         <View accessibilityViewIsModal style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }, style]}>

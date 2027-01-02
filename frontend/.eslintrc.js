@@ -44,6 +44,11 @@ module.exports = {
       env: { node: true },
     },
     {
+      // Jest test files run with Jest globals (describe, test, expect, jest).
+      files: ['**/__tests__/**/*.js?(x)', '**/*.test.js?(x)', '**/*.spec.js?(x)'],
+      env: { jest: true },
+    },
+    {
       // N1.15 — the owner/driver experience shells must be fully localized
       // (Hindi / Bengali / English). Any user-facing text goes through a copy()
       // helper, never a bare JSX string. This rule catches a hard-coded English

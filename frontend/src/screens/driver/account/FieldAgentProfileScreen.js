@@ -6,6 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../../context/AuthContext';
 import { useLanguage } from '../../../context/LanguageContext';
+import { SUPPORT_CONTACTS, callSupportContact, messageSupportContact } from '../../../services/supportContacts';
 import {
   AppText,
   Card,
@@ -69,20 +70,7 @@ export default function FieldAgentProfileScreen({ navigation }) {
     },
   ];
 
-  const handleCall = () => {
-    Linking.openURL('tel:+918319353177').catch(() => {
-      Alert.alert('Phone dialer unavailable', 'Call Support at +91 831 935 3177.');
-    });
-  };
-
-  const handleWhatsApp = () => {
-    const text = encodeURIComponent(
-      `Hello Highway Sahayak Support, I am Field Agent ${fullName} (${user?.mobileNumber || ''}) needing assistance.`
-    );
-    Linking.openURL(`https://wa.me/918319353177?text=${text}`).catch(() => {
-      Alert.alert('WhatsApp unavailable', 'Please contact support via phone or email.');
-    });
-  };
+  const supportMessage = `Hello Highway Sahayak Support, I am Field Agent ${fullName} (${user?.mobileNumber || ''}) needing assistance.`;
 
   const handleEmail = () => {
     const subject = encodeURIComponent(`Field Agent Support - ${fullName}`);
@@ -165,8 +153,8 @@ export default function FieldAgentProfileScreen({ navigation }) {
       </ScrollView>
 
       {/* Help & Support BottomSheet */}
-      <BottomSheet visible={showHelpSheet} onClose={() => setShowHelpSheet(false)}>
-        <View style={styles.sheetContent}>
+      <BottomSheet visible={showHelpSheet} onClose={() => setShowHelpSheet(false)} style={styles.supportSheet}>
+        <ScrollView contentContainerStyle={styles.sheetContent}>
           <View style={styles.sheetHeader}>
             <View style={styles.helpIconBadge}>
               <Ionicons name="headset" size={24} color={colors.primary} />
@@ -183,35 +171,43 @@ export default function FieldAgentProfileScreen({ navigation }) {
 
           {/* Contact options */}
           <View style={styles.actionList}>
-            <Pressable onPress={handleCall} style={styles.contactBtn}>
-              <View style={[styles.contactIconBg, { backgroundColor: '#ECFDF5' }]}>
-                <Ionicons name="call" size={20} color="#059669" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <AppText variant="bodyStrong" weight="bold">
-                  {c('callSupport', 'Call Support (24/7)')}
-                </AppText>
-                <AppText variant="caption" muted>
-                  +91 831 935 3177
-                </AppText>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-            </Pressable>
+            {SUPPORT_CONTACTS.map((contact) => (
+              <Pressable key={contact.phone} onPress={() => callSupportContact(contact)} accessibilityRole="button" style={styles.contactBtn}>
+                <View style={[styles.contactIconBg, { backgroundColor: '#ECFDF5' }]}>
+                  <Ionicons name="call" size={20} color="#059669" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <AppText variant="bodyStrong" weight="bold">
+                    {contact.name}
+                  </AppText>
+                  <AppText variant="caption" muted>
+                    {contact.displayPhone}
+                  </AppText>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+              </Pressable>
+            ))}
 
-            <Pressable onPress={handleWhatsApp} style={styles.contactBtn}>
-              <View style={[styles.contactIconBg, { backgroundColor: '#F0FDF4' }]}>
-                <Ionicons name="logo-whatsapp" size={20} color="#16A34A" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <AppText variant="bodyStrong" weight="bold">
-                  {c('chatWhatsapp', 'WhatsApp Support')}
-                </AppText>
-                <AppText variant="caption" muted>
-                  +91 831 935 3177
-                </AppText>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-            </Pressable>
+            {SUPPORT_CONTACTS.map((contact) => (
+              <Pressable
+                key={contact.phone}
+                onPress={() => messageSupportContact(contact, supportMessage)}
+                accessibilityRole="button"
+                accessibilityLabel={`WhatsApp ${contact.name}`}
+                style={styles.contactBtn}
+              >
+                <View style={[styles.contactIconBg, { backgroundColor: '#F0FDF4' }]}>
+                  <Ionicons name="logo-whatsapp" size={20} color="#16A34A" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <AppText variant="bodyStrong" weight="bold">{contact.name}</AppText>
+                  <AppText variant="caption" muted>
+                    {c('chatWhatsapp', 'WhatsApp Support')} · {contact.displayPhone}
+                  </AppText>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+              </Pressable>
+            ))}
 
             <Pressable onPress={handleEmail} style={styles.contactBtn}>
               <View style={[styles.contactIconBg, { backgroundColor: '#EFF6FF' }]}>
@@ -258,7 +254,7 @@ export default function FieldAgentProfileScreen({ navigation }) {
             label="Close"
             onPress={() => setShowHelpSheet(false)}
           />
-        </View>
+        </ScrollView>
       </BottomSheet>
     </View>
   );
@@ -314,6 +310,9 @@ const styles = StyleSheet.create({
 
   version: { textAlign: 'center', marginTop: 4 },
 
+  supportSheet: {
+    maxHeight: '90%',
+  },
   sheetContent: {
     gap: 16,
     paddingBottom: 10,

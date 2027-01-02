@@ -1,3 +1,17 @@
+// Alert codes accepted by the type filter on servers without category support.
+export const ALERT_CATEGORY_TYPES = {
+  speed: ["FLEETEDGE_ALERT_OVERSPEED"],
+  fuel: [
+    "THEFT_CORROBORATED",
+    "FUEL_SIPHON_SUSPECTED",
+    "FUEL_GAUGE_FAULT",
+    "FUEL_PARKED_LEVEL_DROP",
+    "FLEETEDGE_ALERT_FUEL_DRAIN",
+    "FLEETEDGE_ALERT_REFUEL",
+  ],
+  idle: ["IDLING_BURN_HIGH"],
+};
+
 // Presentation metadata aligned with the web Owner Alerts view.
 const SEVERITY_BY_TYPE = {
   DRIVER_LOCATION_MISMATCH: "WARNING",
@@ -33,6 +47,9 @@ export const ALERT_TITLES = {
   FLEETEDGE_REAUTH_REQUIRED: "FleetEdge re-auth needed",
   FLEETEDGE_RELINK_DUE: "FleetEdge re-link due",
   FUEL_SIPHON_SUSPECTED: "Fuel loss suspected",
+  THEFT_CORROBORATED: "Fuel theft corroborated",
+  FUEL_GAUGE_FAULT: "Fuel gauge fault",
+  FUEL_PARKED_LEVEL_DROP: "Fuel level fell while parked",
   FUEL_DATA_REVIEW: "Fuel data review",
   ADBLUE_BALANCE_FLAG: "AdBlue balance flag",
   IDLING_BURN_HIGH: "High idling burn",
@@ -53,8 +70,8 @@ export const ALERT_TITLES = {
   WATCHED_PLACE_VISIT: "Watched place visit",
   RECONCILE_GAP: "Fuel reconcile gap",
 };
-export function alertSeverity(type) {
+export function alertSeverity(type, reportedSeverity) {
   return { CRITICAL: "critical", WARNING: "caution", INFO: "info" }[
-    SEVERITY_BY_TYPE[type] || "WARNING"
-  ];
+    String(reportedSeverity || SEVERITY_BY_TYPE[type] || "WARNING").toUpperCase()
+  ] || "caution";
 }

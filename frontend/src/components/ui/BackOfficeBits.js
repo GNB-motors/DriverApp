@@ -148,10 +148,10 @@ export function FilterChips({ options, value, onChange, style }) {
 }
 
 /** Back-header for Owner/Ops detail screens (no sidebar). */
-export function BackHeader({ title, subtitle, right, onBack, active = true }) {
+export function BackHeader({ title, subtitle, right, onBack, active = true, style }) {
   const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.backHeader, { paddingTop: insets.top + spacing.sm, paddingLeft: 18 + insets.left, paddingRight: 18 + insets.right }]}>
+    <View style={[styles.backHeader, { paddingTop: insets.top + spacing.sm, paddingLeft: 18 + insets.left, paddingRight: 18 + insets.right }, style]}>
       {active && <StatusBar style="dark" />}
       {onBack && <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="Back" hitSlop={10} style={styles.backBtn}>
         <Ionicons name="chevron-back" size={22} color={colors.text} />
@@ -188,8 +188,11 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: colors.black },
   chipOff: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   backHeader: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingBottom: 12,
-    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
+    flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 12,
+    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: '#E2E6EF',
   },
-  backBtn: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' },
+  backBtn: {
+    width: 44, height: 44, borderRadius: 14, backgroundColor: colors.surface,
+    borderWidth: 1, borderColor: '#E2E6EF', alignItems: 'center', justifyContent: 'center',
+  },
 });
