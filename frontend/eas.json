@@ -20,7 +20,7 @@
       },
       "env": {
         "EXPO_PUBLIC_ENV": "staging",
-        "EXPO_PUBLIC_API_URL": "https://REPLACE-WITH-STAGING-API-HOST",
+        "EXPO_PUBLIC_API_URL": "https://43.205.43.18.nip.io/v1",
         "EXPO_PUBLIC_SENTRY_DSN": ""
       }
     },
@@ -28,7 +28,7 @@
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_ENV": "production",
-        "EXPO_PUBLIC_API_URL": "https://REPLACE-WITH-PROD-API-HOST",
+        "EXPO_PUBLIC_API_URL": "https://api.app.gnbedge.in/v1/api",
         "EXPO_PUBLIC_SENTRY_DSN": ""
       }
     }
