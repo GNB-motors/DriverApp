@@ -59,7 +59,13 @@ const source = (
     JSON.stringify(pathToFileURL(require.resolve("axios")).href),
   )
   .replace(/['"]\.\/authEndpoint['"]/, JSON.stringify(endpoint))
-  .replace(/['"]\.\/alertMetadata['"]/, JSON.stringify(metadataModule));
+  .replace(/['"]\.\/alertMetadata['"]/, JSON.stringify(metadataModule))
+  .replace(
+    /['"]\.\/appIdentity['"]/,
+    JSON.stringify(
+      toModule('export const APP_VERSION = "2.0.0"; export const newIdempotencyKey = () => "telematics-key";'),
+    ),
+  );
 const { default: axios } = await import(
   pathToFileURL(require.resolve("axios")).href
 );
@@ -67,6 +73,16 @@ const { createTelematicsApi, describeApiError } = await import(toModule(source))
 assert.equal(describeApiError({ response: { status: 400, data: { message: 'Select a document file.' } } }), 'Select a document file.');
 assert.equal(describeApiError({ response: { status: 400, data: {} } }), 'The request could not be processed. Refresh and try again.');
 const requests = [];
+let categoryInbox = null;
+const fuelInbox = Array.from({ length: 48 }, (_, index) => ({
+  id: `fuel-${index}`,
+  condition: "FUEL_RISK",
+  sources: [{ code: index % 2 ? "FUEL_SIPHON_SUSPECTED" : "FLEETEDGE_ALERT_FUEL_DRAIN" }],
+  status: "OPEN",
+  severity: "critical",
+  subjectKey: "REG",
+  lastSeenAt: new Date(Date.UTC(2026, 11, 3, 12, 0, -index)).toISOString(),
+}));
 axios.defaults.adapter = async (config) => {
   requests.push(config);
   if (config.url === "/driver/me/vehicle")
@@ -91,7 +107,7 @@ axios.defaults.adapter = async (config) => {
     return {
       data: {
         data: {
-          items: Array.from({ length: 71 }, (_, i) => ({
+          items: categoryInbox || Array.from({ length: 71 }, (_, i) => ({
             id: i === 0 ? "owner-alert" : `alert-${i}`,
             label: "Review fuel",
             condition: "FUEL_RISK",
@@ -99,12 +115,34 @@ axios.defaults.adapter = async (config) => {
             status: i < 51 ? "OPEN" : "ACKNOWLEDGED",
             severity: "critical",
             subjectKey: "REG",
+            lastSeenAt: "2026-12-03T12:00:00.000Z",
             sources: [{ code: "FUEL_SIPHON_SUSPECTED", detail: "Review fuel" }],
           })),
           openCount: 51,
           criticalCount: 51,
         },
       },
+      status: 200,
+      config,
+    };
+  if (config.url === "/vehicles/dashboard")
+    return {
+      data: { data: [{
+        _id: "truck", registrationNumber: "REG",
+        documents: {
+          INSURANCE: { id: "insurance", expiryDate: "2026-12-01", acknowledged: false },
+          PERMIT: { id: "central-permit", expiryDate: "2026-12-20", canAcknowledge: false },
+          FITNESS: { id: "current-fitness", expiryDate: "2027-05-01", canAcknowledge: true },
+        },
+      }] },
+      status: 200, config,
+    };
+  if (config.url === "/maintenance/alerts")
+    return {
+      data: { data: [
+        { id: "paper", type: "DOCUMENT_EXPIRY", vehicleId: "truck", docType: "INSURANCE", fingerprint: "2026-12-01" },
+        { id: "service", type: "SERVICE_DUE" },
+      ] },
       status: 200,
       config,
     };
@@ -137,6 +175,18 @@ const service = createTelematicsApi({
   user: { _id: "signed-in-user", firstName: "Test" },
   audience: "driver",
 });
+await service.stopQuestions('truck-1', { clientId: 'stop-attempt' }, 'stop-attempt');
+assert.equal(requests.at(-1).method, 'post');
+assert.equal(requests.at(-1).url, '/app/v2/stops/truck-1/questions');
+assert.deepEqual(JSON.parse(requests.at(-1).data), { topic: 'STOP', clientId: 'stop-attempt' });
+assert.equal(requests.at(-1).headers['Idempotency-Key'], 'stop-attempt');
+await service.createRoadReport({ type: 'JAM', clientId: 'road-attempt' }, 'road-attempt');
+assert.equal(requests.at(-1).headers['Idempotency-Key'], 'road-attempt');
+await service.replyToHelpfulCard('office-card', { clientId: 'reply-attempt', note: 'At gate' });
+assert.equal(requests.at(-1).url, '/app/v1/helpful-cards/office-card/reply');
+await service.nearbyRoadReports();
+assert.equal(requests.at(-1).method, 'get');
+assert.equal(requests.at(-1).url, '/app/v2/reports');
 const data = await service.loadDriver();
 assert.equal(data.driver.id, "signed-in-user");
 assert.equal(data.vehicle, null);
@@ -187,16 +237,64 @@ const positionRequest = requests.find(
 assert.equal(positionRequest.params, undefined);
 assert.equal(positionRequest.headers["X-Branch-Id"], "branch-1");
 assert.ok(!requests.some((request) => request.url === "/owner-alerts"));
-await fleetService.listOwnerAlerts({
+const secondOpenPage = await fleetService.listOwnerAlerts({
   branchId: "branch-1",
   page: 2,
   acknowledged: false,
   type: "FUEL_SIPHON_SUSPECTED",
 });
 assert.deepEqual(requests.at(-1).params, { status: "ALL" });
+assert.equal(secondOpenPage.records.length, 21);
+assert.equal(secondOpenPage.records[0].id, "alert-30");
+assert.equal(secondOpenPage.total, 51);
+const windowEnd = "2026-12-04T09:00:00.000Z";
+const byFuel = await fleetService.listOwnerAlerts({
+  branchId: "branch-1", page: 2, category: "fuel", severity: "all", to: windowEnd,
+});
+assert.deepEqual(requests.at(-1).params, { status: "ALL" });
+assert.equal(byFuel.records.length, 30);
+assert.equal(byFuel.records[0].severity, "critical");
 await fleetService.acknowledgeAlert("owner-alert", { branchId: "branch-1" });
 assert.equal(requests.at(-1).url, "/alert-inbox/owner-alert/ack");
 assert.equal(requests.at(-1).headers["X-Branch-Id"], "branch-1");
+const paperAlerts = await fleetService.listPaperAlerts("branch-1", windowEnd);
+assert.deepEqual(paperAlerts.map((alert) => [alert.docType, alert.daysRemaining, alert.documentId]), [
+  ["INSURANCE", -3, "insurance"],
+  ["PERMIT", 16, null],
+]);
+assert.equal(requests.at(-1).url, "/maintenance/alerts");
+assert.equal(requests.at(-1).headers["X-Branch-Id"], "branch-1");
+await fleetService.acknowledgePaperAlert(paperAlerts[0].vehicleId, paperAlerts[0].documentId, "branch-1");
+assert.equal(requests.at(-1).method, "patch");
+assert.equal(requests.at(-1).url, "/vehicles/truck/documents/insurance/ack");
+categoryInbox = [
+  ...fuelInbox,
+  { id: "speed", condition: "DRIVING_RISK", sources: [{ code: "FLEETEDGE_ALERT_OVERSPEED" }],
+    status: "OPEN", severity: "caution", subjectKey: "REG", lastSeenAt: fuelInbox[0].lastSeenAt },
+  { id: "idle", condition: "EFFICIENCY_RISK", sources: [{ code: "IDLING_BURN_HIGH" }],
+    status: "OPEN", severity: "info", subjectKey: "OTHER", lastSeenAt: fuelInbox[0].lastSeenAt },
+];
+const categoryView = { branchId: "branch-1", severity: "all", to: windowEnd };
+const speedAlerts = await fleetService.listOwnerAlerts({ ...categoryView, category: "speed" });
+assert.deepEqual(speedAlerts.records.map((alert) => alert.id), ["speed"]);
+const idleAlerts = await fleetService.listOwnerAlerts({ ...categoryView, category: "idle" });
+assert.deepEqual(idleAlerts.records.map((alert) => alert.id), ["idle"]);
+const firstFuelPage = await fleetService.listOwnerAlerts({ ...categoryView, category: "fuel" });
+const secondFuelPage = await fleetService.listOwnerAlerts({ ...categoryView, category: "fuel", page: 2 });
+assert.deepEqual(firstFuelPage.records.map((alert) => alert.id), fuelInbox.slice(0, 30).map((alert) => alert.id));
+assert.deepEqual(secondFuelPage.records.map((alert) => alert.id), fuelInbox.slice(30).map((alert) => alert.id));
+assert.equal(secondFuelPage.total, 48);
+assert.equal(secondFuelPage.totalPages, 2);
+assert.equal(secondFuelPage.unacknowledgedCount, 48);
+const reviewed = await fleetService.listOwnerAlerts({ acknowledged: true });
+assert.equal(reviewed.total, 0);
+assert.equal((await fleetService.listOwnerAlerts({ vehicle: "OTHER" })).records[0].id, "idle");
+assert.equal((await fleetService.listOwnerAlerts({ severity: "info" })).records[0].id, "idle");
+assert.equal((await fleetService.listOwnerAlerts({ from: windowEnd })).total, 0);
+assert.equal((await fleetService.listOwnerAlerts({ to: "2026-12-01T00:00:00Z" })).total, 0);
+assert.equal((await fleetService.listOwnerAlerts({ category: "fuel", type: "IDLING_BURN_HIGH" })).total, 0);
+assert.ok(!requests.some((request) => request.url === "/owner-alerts"));
+categoryInbox = null;
 axios.defaults.adapter = async (config) => {
   const payload =
     config.url === "/driver/me/vehicle"

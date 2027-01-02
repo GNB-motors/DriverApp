@@ -9,6 +9,101 @@ export const validBusinessDay = (value) => {
   const parsed = new Date(`${value}T00:00:00+05:30`);
   return Number.isFinite(+parsed) && istDay(parsed) === value;
 };
+const knownNumber = (v) =>
+  v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
+
+/** Driver bills of the day: waiting + approved + recorded (rejected left out); null when none were read. */
+export function driverBillsInr(money = {}) {
+  const parts = [money.expensePendingInr, money.expenseApprovedInr, money.expenseRecordedInr].map(knownNumber);
+  return parts.every((v) => v == null) ? null : parts.reduce((total, v) => total + (v ?? 0), 0);
+}
+
+/**
+ * The four "Aaj ka hisab" boxes, built from GET /owner-report — the same report the
+ * web Daily Digest page reads (yesterdaysWork / moneyOut) — so owner, manager and web
+ * all show the same numbers under the same words.
+ * `trips` counts trips that LEFT a pickup in the day (web: "Trips started today");
+ * how many of those are complete is in the caption, like the web's separate figure.
+ */
+export function hisabTiles(report, { today = false } = {}) {
+  const byId = {};
+  if (Array.isArray(report?.sections)) {
+    for (const section of report.sections) {
+      if (section?.id) byId[section.id] = section;
+    }
+  } else if (report?.sections && typeof report.sections === "object") {
+    for (const [key, section] of Object.entries(report.sections)) {
+      if (section && typeof section === "object") {
+        byId[section.id || key] = section;
+      }
+    }
+  }
+  const work = byId.yesterdaysWork?.numbers || {};
+  const tripsMetrics = byId.trips?.metrics || {};
+  const started = knownNumber(work.trips ?? tripsMetrics.started?.value ?? tripsMetrics.count?.value);
+  const completed = knownNumber(work.completedTrips ?? tripsMetrics.count?.value);
+  const open = knownNumber(work.openTrips);
+  const kmVal = knownNumber(work.km ?? tripsMetrics.ladenKm?.value ?? byId.distance?.metrics?.observedKm?.value);
+
+  const money = byId.moneyOut?.numbers || {};
+  const dieselMetrics = byId.diesel?.metrics || {};
+  const expensesMetrics = byId.expenses?.metrics || {};
+  const dieselVal = knownNumber(money.dieselBillInr ?? dieselMetrics.amount?.value);
+  const pendingCount = knownNumber(money.expensePendingCount ?? expensesMetrics.pending?.value);
+  const billsVal = driverBillsInr(money) ?? knownNumber(expensesMetrics.amount?.value);
+
+  const inr = (v) => `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  return [
+    {
+      key: "trips",
+      label: today ? "Trips started today" : "Trips started",
+      icon: "navigate-outline",
+      unit: "records",
+      value: started,
+      caption:
+        completed == null
+          ? today
+            ? "Includes trips still on the road"
+            : "Left a pickup this day"
+          : `${completed} completed${open ? ` · ${open} still open` : ""}`,
+      section: "trips",
+      route: "Fleet trips",
+    },
+    {
+      key: "km",
+      label: today ? "Loaded km today" : "Loaded km",
+      icon: "speedometer-outline",
+      unit: "km",
+      value: kmVal,
+      caption: work.kmPartial ? "Loaded trip distance · partial" : "Loaded trip distance",
+      section: "trips",
+      route: "Fleet trips",
+    },
+    {
+      key: "diesel",
+      label: "Diesel billed",
+      icon: "water-outline",
+      unit: "INR",
+      value: dieselVal,
+      caption: "Bills handed in, not paid",
+      section: "diesel",
+      route: "Fuel logs",
+    },
+    {
+      key: "bills",
+      label: "Driver bills",
+      icon: "receipt-outline",
+      unit: "INR",
+      value: billsVal,
+      caption: pendingCount
+        ? `${pendingCount} waiting · ${inr(knownNumber(money.expensePendingInr ?? billsVal) ?? 0)}`
+        : "Submitted, rejected left out",
+      section: "expenses",
+      route: "Manager approvals",
+    },
+  ];
+}
+
 export const displayMetric = (metric) =>
   metric?.value == null
     ? "Unavailable"
@@ -61,14 +156,207 @@ export const trendPointText = (point, unit) =>
     ? "No records"
     : displayMetric({ value: point.value, unit });
 export function comparisonNotes(comparison) {
-  const missing = comparison.previousSevenDays.missingDays;
-  return comparison.reasons.map((reason) =>
+  if (!comparison) return [];
+  const missing = comparison.previousSevenDays?.missingDays || [];
+  return (comparison.reasons || []).map((reason) =>
     reason === "SELECTED_PARTIAL_DAY"
       ? "The selected day is still in progress."
       : missing.length
         ? `Missing inputs on ${missing.join(", ")}; no average is shown.`
         : "The selected day has missing inputs.",
   );
+}
+
+export function adaptWebOwnerReport(webReport) {
+  if (!webReport) return null;
+  const sectionsList = Array.isArray(webReport.sections) ? webReport.sections : [];
+  const byId = {};
+  for (const s of sectionsList) {
+    if (s?.id) byId[s.id] = s;
+  }
+  const fleet = byId.fleetNow?.numbers || {};
+  const work = byId.yesterdaysWork?.numbers || {};
+  const money = byId.moneyOut?.numbers || {};
+  const exceptions = byId.exceptions?.numbers || {};
+  const people = byId.people?.numbers || {};
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const metric = (value, unit) => ({ value, unit });
+  const bills = driverBillsInr(money);
+  const fleetTotal =
+    num(fleet.trucks) ??
+    ([fleet.moving, fleet.parked, fleet.dark].every((v) => v == null)
+      ? null
+      : (num(fleet.moving) ?? 0) + (num(fleet.parked) ?? 0) + (num(fleet.dark) ?? 0));
+
+  return {
+    generatedAt: webReport.generatedAt || new Date().toISOString(),
+    sections: {
+      fleet: {
+        status: fleet.moving != null || fleetTotal != null ? 'ok' : 'empty',
+        metrics: {
+          moving: metric(num(fleet.moving), 'trucks'),
+          parked: metric(num(fleet.parked), 'trucks'),
+          offline: metric(num(fleet.dark), 'trucks'),
+          atPlant: metric(num(fleet.atPlant), 'trucks'),
+          total: metric(fleetTotal, 'trucks'),
+        },
+      },
+      trips: {
+        status: work.trips != null || work.completedTrips != null ? 'ok' : 'empty',
+        metrics: {
+          count: metric(num(work.completedTrips), 'records'),
+          started: metric(num(work.trips), 'records'),
+          ladenKm: metric(num(work.km), 'km'),
+        },
+      },
+      distance: {
+        status: work.km != null ? 'ok' : 'empty',
+        metrics: {
+          observedKm: metric(num(work.km), 'km'),
+        },
+      },
+      diesel: {
+        status: money.dieselBillInr != null || money.dieselBillLitres != null ? 'ok' : 'empty',
+        metrics: {
+          amount: metric(num(money.dieselBillInr), 'INR'),
+          litres: metric(num(money.dieselBillLitres), 'L'),
+        },
+      },
+      expenses: {
+        status: bills != null || money.expensePendingCount != null ? 'ok' : 'empty',
+        metrics: {
+          amount: metric(bills, 'INR'),
+          pending: metric(num(money.expensePendingCount), 'records'),
+        },
+      },
+      advances: {
+        status: money.advanceInr != null || money.advanceCount != null ? 'ok' : 'empty',
+        metrics: {
+          amount: metric(num(money.advanceInr), 'INR'),
+          count: metric(num(money.advanceCount), 'records'),
+        },
+      },
+      tolls: {
+        status: money.tollInr != null || money.tollCount != null ? 'ok' : 'empty',
+        metrics: {
+          knownSubtotal: metric(num(money.tollInr), 'INR'),
+          count: metric(num(money.tollCount), 'records'),
+        },
+      },
+      fuelReviews: {
+        status: exceptions.moneyTheft != null ? 'ok' : 'empty',
+        metrics: {
+          count: metric(num(exceptions.moneyTheft), 'records'),
+        },
+      },
+      expenseReviews: {
+        status: money.expensePendingCount != null || exceptions.papersWaiting != null ? 'ok' : 'empty',
+        metrics: {
+          count: metric(num(money.expensePendingCount) ?? num(exceptions.papersWaiting), 'records'),
+        },
+      },
+      documents: {
+        status: exceptions.documentsExpiring != null ? 'ok' : 'empty',
+        metrics: {
+          count: metric(num(exceptions.documentsExpiring), 'records'),
+        },
+      },
+      issues: {
+        status: exceptions.sos != null ? 'ok' : 'empty',
+        metrics: {
+          count: metric(num(exceptions.sos), 'records'),
+        },
+      },
+      deviations: {
+        status: exceptions.routeDeviations != null ? 'ok' : 'empty',
+        metrics: {
+          count: metric(num(exceptions.routeDeviations), 'records'),
+        },
+      },
+      people: {
+        status: people.driversCount != null ? 'ok' : 'empty',
+        metrics: {
+          count: metric(num(people.driversCount), 'records'),
+        },
+      },
+      ...byId,
+    },
+  };
+}
+
+function sectionHasData(section) {
+  if (!section || typeof section !== 'object') return false;
+  if (section.status === 'ok' || section.state === 'ok') {
+    const metrics = Object.values(section.metrics || {});
+    if (metrics.some((m) => m && m.value != null)) return true;
+    const nums = Object.values(section.numbers || {});
+    if (nums.some((v) => typeof v === 'number' && Number.isFinite(v))) return true;
+  }
+  return false;
+}
+
+/**
+ * Merge section maps so empty/unavailable sections from one endpoint never
+ * overwrite populated metrics from another report endpoint.
+ */
+export function mergeReportSections(baseSections = {}, overrideSections = {}) {
+  const merged = { ...(baseSections || {}) };
+  for (const [key, candidate] of Object.entries(overrideSections || {})) {
+    if (!candidate) continue;
+    const existing = merged[key];
+    if (!existing || sectionHasData(candidate) || !sectionHasData(existing)) {
+      merged[key] = candidate;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Synthesizes an owner-report shape from /fleet-view/digest and /owner-value/morning-brief
+ * when /owner-report lacks yesterdaysWork or moneyOut figures.
+ */
+export function buildWebDigestFallback({ webDigest, morningBrief } = {}) {
+  if (!webDigest && !morningBrief) return null;
+  const story = Array.isArray(webDigest?.story) ? webDigest.story : [];
+  const loadedCard = story.find((c) => c?.key === 'loaded');
+  let trips = null;
+  let km = null;
+  if (loadedCard?.status === 'ok' && typeof loadedCard.big === 'string') {
+    const tripMatch = loadedCard.big.match(/([\d,]+)\s*trips?/i);
+    const kmMatch = loadedCard.big.match(/([\d,.]+)\s*km/i);
+    if (tripMatch) trips = Number(tripMatch[1].replace(/,/g, ''));
+    if (kmMatch) km = Number(kmMatch[1].replace(/,/g, ''));
+  }
+  const fuelCard = story.find((c) => c?.key === 'fuel');
+  let dieselLitres = null;
+  if (fuelCard?.status === 'ok' && typeof fuelCard.big === 'string') {
+    const lMatch = fuelCard.big.match(/([\d,.]+)\s*L\b/i);
+    if (lMatch) dieselLitres = Number(lMatch[1].replace(/,/g, ''));
+  }
+  const fuelSection = Array.isArray(morningBrief?.sections)
+    ? morningBrief.sections.find((s) => s?.key === 'fuelOverModel')
+    : null;
+  const hasAny =
+    trips != null || km != null || dieselLitres != null || fuelSection?.rupees != null;
+  if (!hasAny) return null;
+  return {
+    generatedAt: webDigest?.generatedAt || new Date().toISOString(),
+    sections: [
+      {
+        id: 'yesterdaysWork',
+        state: trips != null || km != null ? 'ok' : 'empty',
+        numbers: { trips, km },
+      },
+      {
+        id: 'moneyOut',
+        state: dieselLitres != null ? 'ok' : 'empty',
+        numbers: {
+          dieselBillLitres: dieselLitres,
+          fuelLeakInr: typeof fuelSection?.rupees === 'number' ? fuelSection.rupees : null,
+        },
+      },
+    ],
+  };
 }
 export function reportSpeech(report, language = "en") {
   const words = {
@@ -130,7 +418,10 @@ export function reportSpeech(report, language = "en") {
       end: "ক্রয়, অনুমোদিত বিল, অগ্রিম ও নগদ লেনদেন আলাদা হিসাব। অজানা মানে শূন্য নয়।",
     },
   }[language];
+  const sectionsObj = Array.isArray(report?.sections)
+    ? Object.fromEntries(report.sections.filter((s) => s?.id).map((s) => [s.id, s]))
+    : (report?.sections || {});
   const read = (section, metric) =>
-    report.sections[section]?.metrics[metric]?.value ?? words.unavailable;
-  return `${words.intro} ${report.date}. ${words.fleet}: ${read("fleet", "total")}. ${words.moving}: ${read("fleet", "moving")}. ${words.offline}: ${read("fleet", "offline")}. ${words.trips}: ${read("trips", "count")}. ${words.diesel}: ${read("diesel", "amount")}. ${words.adblue}: ${read("adblue", "amount")}. ${words.advances}: ${read("advances", "amount")}. ${words.tolls}: ${read("tolls", "knownSubtotal")}. ${words.unpriced}: ${read("tolls", "unpriced")}. ${words.fuelReviews}: ${read("fuelReviews", "count")}. ${words.expenseReviews}: ${read("expenseReviews", "count")}. ${Object.values(report.sections).some((s) => s.coverage !== "complete") ? words.partial : ""} ${words.evidence} ${words.end}`;
+    sectionsObj[section]?.metrics?.[metric]?.value ?? words.unavailable;
+  return `${words.intro} ${report?.date || ''}. ${words.fleet}: ${read("fleet", "total")}. ${words.moving}: ${read("fleet", "moving")}. ${words.offline}: ${read("fleet", "offline")}. ${words.trips}: ${read("trips", "count")}. ${words.diesel}: ${read("diesel", "amount")}. ${words.adblue}: ${read("adblue", "amount")}. ${words.advances}: ${read("advances", "amount")}. ${words.tolls}: ${read("tolls", "knownSubtotal")}. ${words.unpriced}: ${read("tolls", "unpriced")}. ${words.fuelReviews}: ${read("fuelReviews", "count")}. ${words.expenseReviews}: ${read("expenseReviews", "count")}. ${Object.values(sectionsObj).some((s) => s?.coverage !== "complete") ? words.partial : ""} ${words.evidence} ${words.end}`;
 }

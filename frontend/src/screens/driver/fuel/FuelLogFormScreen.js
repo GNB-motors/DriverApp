@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Platform, View, ScrollView, Image } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Alert, Platform, Pressable, View, Image, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../../../context/AuthContext';
-import { AppText, Button, Card, TextField, colors, spacing } from '../../../components/ui';
+import { AppText, Button, Card, TextField, colors, radius, spacing } from '../../../components/ui';
+import DriverScreenShell from '../../../telematics/components/DriverScreenShell';
 import Select from '../../../components/ui/SelectField';
+import SearchableTruckPicker from '../../../telematics/components/SearchableTruckPicker';
 import AttachmentPicker from '../../../telematics/workflows/AttachmentPicker';
 import DateField from '../../../telematics/workflows/DateField';
 import { createTelematicsApi, recordId } from '../../../telematics/services/telematicsApi';
@@ -16,7 +18,7 @@ import { savedLocationFromGoogle } from '../../../services/googlePlaceLocation';
 import * as Crypto from 'expo-crypto';
 
 function Choice({ label, value, options, onChange, disabled }) {
-  return <View><AppText variant="label" muted>{label}</AppText><Select accessibilityLabel={label} selectedValue={value} onValueChange={onChange} enabled={!disabled}>
+  return <View style={{ gap: 6 }}><AppText variant="label" muted>{label}</AppText><Select accessibilityLabel={label} selectedValue={value} onValueChange={onChange} enabled={!disabled}>
     <Select.Item label="Choose…" value="" />
     {options.map(([id, name]) => <Select.Item key={id} label={name} value={id} />)}
   </Select></View>;
@@ -66,15 +68,15 @@ function LocationChoice({ label, value, onChange, api, disabled }) {
   </View>;
 }
 
-export default function FuelLogFormScreen({ navigation }) {
+export default function FuelLogFormScreen({ navigation, route }) {
   const { user, token, organization, invalidateSession } = useAuth();
-  const insets = useSafeAreaInsets();
   const org = recordId(organization) || recordId(user.orgId);
+  const initialVehicleId = route?.params?.vehicleId || '';
   const api = useMemo(() => createTelematicsApi({ baseURL: process.env.EXPO_PUBLIC_API_URL, token, user, orgId: org, onUnauthorized: () => invalidateSession(token) }), [token, user, org, invalidateSession]);
   const draftKey = `fuel-web-flow:${org}:${user._id}`;
   const [vehicles, setVehicles] = useState([]);
   const [drivers, setDrivers] = useState([]);
-  const [vehicleId, setVehicleId] = useState('');
+  const [vehicleId, setVehicleId] = useState(initialVehicleId);
   const [driverId, setDriverId] = useState(user.role === 'DRIVER' ? user._id : '');
   const [previous, setPrevious] = useState(null);
   const [loadingPrevious, setLoadingPrevious] = useState(false);
@@ -104,6 +106,8 @@ export default function FuelLogFormScreen({ navigation }) {
           const restored = JSON.parse(saved);
           setDraft(restored); setFields(restored.fields); setDocs({ fuel: restored.fuel, odometer: restored.odometer });
           setVehicleId(restored.payload.vehicleId); setDriverId(restored.payload.driverId);
+        } else if (initialVehicleId) {
+          setVehicleId(initialVehicleId);
         } else if (user.role === 'DRIVER') setVehicleId(list[0]?.id || '');
         if (user.role !== 'DRIVER') setDrivers(await api.fuelDrivers());
         if (active) setReady(true);
@@ -185,32 +189,287 @@ export default function FuelLogFormScreen({ navigation }) {
   }
   const text = (key, label, numeric = false) => <TextField label={label} value={fields[key]} onChangeText={(value) => change(key, value)} editable={!locked} keyboardType={numeric ? 'decimal-pad' : 'default'} />;
   const attachment = (slot, title) => <AttachmentPicker title={title} asset={docs[slot]?.asset} disabled={locked} onCamera={() => pick(slot, true)} onGallery={() => pick(slot, false)} onRemove={() => setDocs((old) => ({ ...old, [slot]: null }))} imagesOnly />;
-  return <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}><ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.lg }} keyboardShouldPersistTaps="handled">
-    <Button label="Back" variant="ghost" onPress={() => navigation.goBack()} disabled={busy} />
-    <AppText variant="h2">Log fuel entry</AppText>
-    {done ? <><AppText>Fuel entry saved on the server.</AppText><Button label="Done" onPress={() => navigation.goBack()} /></> : <>
-      {!ready && <AppText>Loading fuel entry…</AppText>}
-      {!ready && error ? <Button label="Retry loading" onPress={() => { setError(''); setLoadAttempt((value) => value + 1); }} /> : null}
-      <Choice label="Vehicle" value={vehicleId} options={vehicles.map((row) => [row.id, row.registrationNumber])} onChange={(id) => { setVehicleId(id); change('odometerReading', ''); }} disabled={locked || user.role === 'DRIVER'} />
-      {user.role === 'DRIVER' ? <AppText>Driver: {[user.firstName, user.lastName].filter(Boolean).join(' ')}</AppText> : <Choice label="Driver" value={driverId} options={drivers.map((row) => [recordId(row), [row.firstName, row.lastName].filter(Boolean).join(' ')])} onChange={setDriverId} disabled={locked} />}
-      {loadingPrevious ? <AppText>Loading previous fuel reading…</AppText> : previous ? <Card><AppText>Previous odometer: {previous.odometerReading ?? 'Unavailable'} km</AppText><AppText>Previous refuel: {new Date(previous.refuelTime).toLocaleString()}</AppText></Card> : <AppText>No previous fuel log.</AppText>}
-      {previousError ? <AppText color={colors.error}>Previous reading unavailable: {previousError}</AppText> : null}
-      {attachment('fuel', 'Fuel slip')}
-      {fields.fillingType === 'FULL_TANK' && attachment('odometer', 'Odometer photo (optional)')}
-      {scanning && <AppText accessibilityRole="alert">Reading image…</AppText>}
-      <AppText>Fuel type: Diesel</AppText>
-      <Choice label="Filling type" value={fields.fillingType} options={[["PARTIAL", "Partial fill"], ["FULL_TANK", "Full tank"]]} onChange={(value) => change('fillingType', value)} disabled={locked} />
-      {text('litres', 'Litres', true)}{text('rate', 'Rate per litre (₹)', true)}
-      {fields.fillingType === 'FULL_TANK' && <>{text('odometerReading', 'Odometer (km, optional)', true)}<AppText muted>Leave blank to use the truck odometer at the refuel time, when available.</AppText></>}
-      {text('location', 'Pump location')}
-      <DateField label="Refuel date and time" value={fields.refuelTime} onChange={(value) => change('refuelTime', value)} disabled={locked} />
-      <LocationChoice label="Source location" value={fields.routeSource} onChange={(value) => change('routeSource', value)} api={api} disabled={locked} />
-      <LocationChoice label="Destination location" value={fields.routeDestination} onChange={(value) => change('routeDestination', value)} api={api} disabled={locked} />
-      {draft && <AppText>Retrying the same entry. Uploaded documents are reused.</AppText>}
-      {progress !== null && <AppText>Uploading: {progress}%</AppText>}
-      <Button label={draft ? 'Retry submission' : 'Save entry'} onPress={save} loading={busy} disabled={!ready || scanning || loadingPrevious} />
-      {draft && <Button label="Start separate entry" variant="ghost" disabled={busy} onPress={startSeparateEntry} />}
-    </>}
-    {notice ? <AppText>{notice}</AppText> : null}{error ? <AppText accessibilityRole="alert" color={colors.error}>{error}</AppText> : null}
-  </ScrollView></View>;
+  const driverFullName = [user.firstName, user.lastName].filter(Boolean).join(' ') || 'Driver';
+  return (
+    <DriverScreenShell
+      navigation={navigation}
+      title="Log fuel entry"
+      subtitle="Upload your slip and confirm refill details."
+      label="HIGHWAY SAHAYAK"
+    >
+      <View style={s.stack}>
+        {done ? (
+          <Card style={s.successCard}>
+            <View style={s.successIcon}>
+              <Ionicons name="checkmark" size={32} color={colors.success} />
+            </View>
+            <AppText variant="h2" center>Saved</AppText>
+            <AppText muted center>Fuel entry saved on the server.</AppText>
+            <Button label="Done" onPress={() => navigation.goBack()} />
+          </Card>
+        ) : (
+          <>
+            {!ready && (
+              <Card style={s.sectionCard}>
+                <AppText muted>Loading fuel entry…</AppText>
+                {error ? (
+                  <Button
+                    label="Retry loading"
+                    variant="secondary"
+                    onPress={() => {
+                      setError('');
+                      setLoadAttempt((value) => value + 1);
+                    }}
+                  />
+                ) : null}
+              </Card>
+            )}
+
+            <Card style={s.sectionCard}>
+              <SearchableTruckPicker
+                label="Vehicle"
+                vehicles={vehicles}
+                selectedId={vehicleId}
+                onSelect={(id) => {
+                  if (id === vehicleId) return;
+                  setVehicleId(id);
+                  change('odometerReading', '');
+                }}
+                disabled={locked || user.role === 'DRIVER'}
+              />
+              {user.role === 'DRIVER' ? (
+                <View style={s.infoStrip}>
+                  <Ionicons name="person-outline" size={16} color={colors.primary} />
+                  <AppText variant="small" weight="semibold">
+                    Driver: {driverFullName}
+                  </AppText>
+                </View>
+              ) : (
+                <Choice
+                  label="Driver"
+                  value={driverId}
+                  options={drivers.map((row) => [
+                    recordId(row),
+                    [row.firstName, row.lastName].filter(Boolean).join(' '),
+                  ])}
+                  onChange={setDriverId}
+                  disabled={locked}
+                />
+              )}
+              {loadingPrevious ? (
+                <AppText variant="small" muted>
+                  Loading previous fuel reading…
+                </AppText>
+              ) : previous ? (
+                <View style={s.prevBox}>
+                  <AppText variant="small" weight="semibold">
+                    Previous odometer: {previous.odometerReading ?? 'Unavailable'} km
+                  </AppText>
+                  <AppText variant="caption" muted>
+                    Previous refuel: {new Date(previous.refuelTime).toLocaleString()}
+                  </AppText>
+                </View>
+              ) : (
+                <AppText variant="small" muted>
+                  No previous fuel log.
+                </AppText>
+              )}
+              {previousError ? (
+                <AppText variant="small" color={colors.error}>
+                  Previous reading unavailable: {previousError}
+                </AppText>
+              ) : null}
+            </Card>
+
+            <Card style={s.sectionCard}>
+              {attachment('fuel', 'Fuel slip')}
+              {fields.fillingType === 'FULL_TANK' &&
+                attachment('odometer', 'Odometer photo (optional)')}
+              {scanning && (
+                <View style={s.infoStrip}>
+                  <Ionicons name="scan-outline" size={16} color={colors.primary} />
+                  <AppText accessibilityRole="alert" variant="small" weight="semibold" color={colors.primary}>
+                    Reading image…
+                  </AppText>
+                </View>
+              )}
+            </Card>
+
+            <Card style={s.sectionCard}>
+              <View style={s.infoStrip}>
+                <Ionicons name="water-outline" size={16} color={colors.primary} />
+                <AppText variant="small" weight="semibold">
+                  Fuel type: Diesel
+                </AppText>
+              </View>
+              <View style={{ gap: 6 }}>
+                <AppText variant="label" muted>
+                  Filling type
+                </AppText>
+                <View style={s.segmentRow}>
+                  {[
+                    ['PARTIAL', 'Partial fill'],
+                    ['FULL_TANK', 'Full tank'],
+                  ].map(([code, title]) => {
+                    const selected = fields.fillingType === code;
+                    return (
+                      <Pressable
+                        key={code}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        disabled={locked}
+                        onPress={() => change('fillingType', code)}
+                        style={[
+                          s.segmentBtn,
+                          selected && s.segmentBtnActive,
+                          locked && { opacity: 0.6 },
+                        ]}
+                      >
+                        <AppText
+                          weight="semibold"
+                          color={selected ? colors.primaryDeep : colors.text}
+                        >
+                          {title}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+              {text('litres', 'Litres', true)}
+              {text('rate', 'Rate per litre (₹)', true)}
+              {fields.fillingType === 'FULL_TANK' && (
+                <>
+                  {text('odometerReading', 'Odometer (km, optional)', true)}
+                  <AppText variant="caption" muted>
+                    Leave blank to use the truck odometer at the refuel time, when available.
+                  </AppText>
+                </>
+              )}
+              {text('location', 'Pump location')}
+              <DateField
+                label="Refuel date and time"
+                value={fields.refuelTime}
+                onChange={(value) => change('refuelTime', value)}
+                disabled={locked}
+              />
+            </Card>
+
+            <Card style={s.sectionCard}>
+              <LocationChoice
+                label="Source location"
+                value={fields.routeSource}
+                onChange={(value) => change('routeSource', value)}
+                api={api}
+                disabled={locked}
+              />
+              <LocationChoice
+                label="Destination location"
+                value={fields.routeDestination}
+                onChange={(value) => change('routeDestination', value)}
+                api={api}
+                disabled={locked}
+              />
+            </Card>
+
+            {draft && (
+              <AppText variant="small" muted>
+                Retrying the same entry. Uploaded documents are reused.
+              </AppText>
+            )}
+            {progress !== null && (
+              <AppText variant="small" weight="semibold" color={colors.primary}>
+                Uploading: {progress}%
+              </AppText>
+            )}
+            {notice ? (
+              <Card style={s.noticeCard}>
+                <AppText variant="small">{notice}</AppText>
+              </Card>
+            ) : null}
+            {error ? (
+              <Card style={s.errorCard}>
+                <AppText accessibilityRole="alert" variant="small" color={colors.error}>
+                  {error}
+                </AppText>
+              </Card>
+            ) : null}
+
+            <Button
+              label={draft ? 'Retry submission' : 'Save entry'}
+              onPress={save}
+              loading={busy}
+              disabled={!ready || scanning || loadingPrevious}
+            />
+            {draft && (
+              <Button
+                label="Start separate entry"
+                variant="secondary"
+                disabled={busy}
+                onPress={startSeparateEntry}
+              />
+            )}
+          </>
+        )}
+      </View>
+    </DriverScreenShell>
+  );
 }
+
+const s = StyleSheet.create({
+  stack: { gap: spacing.md },
+  sectionCard: { gap: 16 },
+  segmentRow: { flexDirection: 'row', gap: 10 },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  segmentBtnActive: {
+    borderWidth: 2,
+    borderColor: colors.primary,
+    backgroundColor: colors.blueTint,
+  },
+  infoStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.blueTint,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  prevBox: {
+    backgroundColor: colors.background,
+    borderRadius: radius.md,
+    padding: 12,
+    gap: 3,
+  },
+  noticeCard: {
+    backgroundColor: colors.blueTint,
+    borderColor: colors.primary,
+  },
+  errorCard: {
+    backgroundColor: colors.expiredBg,
+    borderColor: colors.error,
+  },
+  successCard: {
+    alignItems: 'center',
+    padding: 24,
+    gap: 14,
+  },
+  successIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.validBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

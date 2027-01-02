@@ -7,7 +7,8 @@ const metadata = dataModule(await read('../src/telematics/services/alertMetadata
 const source = (await read('../src/telematics/services/telematicsApi.js'))
   .replace(/['"]axios['"]/, JSON.stringify(import.meta.resolve('axios')))
   .replace(/['"]\.\/authEndpoint['"]/, JSON.stringify(endpoint))
-  .replace(/['"]\.\/alertMetadata['"]/, JSON.stringify(metadata));
+  .replace(/['"]\.\/alertMetadata['"]/, JSON.stringify(metadata))
+  .replace(/['"]\.\/appIdentity['"]/, JSON.stringify(dataModule('export const APP_VERSION = "2.0.0"; export const newIdempotencyKey = () => "parity-key";')));
 const { createTelematicsApi, collectPages } = await import(dataModule(source));
 const { default: axios } = await import('axios');
 const seenPages = [];
@@ -58,7 +59,17 @@ axios.defaults.adapter = async (config) => {
   else if (config.url === '/livetracking/positions') data = { records: [] };
   else if (config.url === '/alert-inbox') data = { items: [], openCount: 0, criticalCount: 0 };
   else if (config.url === '/def-ledger') data = { claimsTracked: true, vehicles: [{ registrationNumber: 'TEST', telemetryDefL: 12 }], totals: { telemetryDefL: 12 } };
+  else if (config.url === '/vehicles/dashboard') data = [{
+    _id: 'vehicle-0',
+    documents: {
+      RC: { uploaded: true, expiryDate: '2027-03-01', files: [{ fileKey: 'test-file' }] },
+      PERMIT: { uploaded: false, expiryDate: null },
+    },
+  }];
   else if (config.url.endsWith('/track')) data = { points: [{ lat: 22, lng: 88 }, { lat: 23, lng: 89, gap: true }] };
+  else if (config.url === '/auto-trips/trip/tolls') data = { passes: [{ name: 'Toll plaza' }] };
+  else if (config.url === '/sap/trips/trip') data = { sap: { sapKm: 135 } };
+  else if (config.url === '/route-deviation/events') data = { records: [] };
   else if (config.url === '/auto-trips/trip') data = { _id: 'trip', pickup: { name: 'Origin' }, drop: { name: 'Destination' }, stops: [{ _id: 'stop' }] };
   else if (config.url === '/place-intelligence/stops/mine') data = { records: [{ _id: 'stop', registrationNumber: 'TEST' }] };
   else if (config.url === '/app/v1/trips') return { data: { data: [{ _id: 'erp-trip', state: 'TRIP_CLOSED' }], meta: { total: 31 } }, status: 200, config };
@@ -88,10 +99,24 @@ const start = requests.length;
 assert.equal((await manager.loadFleet('branch')).vehicles.length, 205);
 assert.equal(requests.slice(start).filter((row) => row.url === '/vehicles').length, 3);
 assert.ok(requests.slice(start).every((row) => row.headers['X-Branch-Id'] === 'branch'));
+assert.deepEqual((await manager.listFleetPaperDigests('branch')).get('vehicle-0'), [
+  { uploaded: true, expiryDate: '2027-03-01' },
+  { uploaded: false, expiryDate: null },
+]);
+assert.equal(requests.at(-1).url, '/vehicles/dashboard');
+assert.equal(requests.at(-1).headers['X-Branch-Id'], 'branch');
 assert.equal((await manager.getTrip('trip', 'branch')).stops[0]._id, 'stop');
 const track = await manager.getTripTrack('trip', 'branch');
 assert.equal(track.points[0].latitude, 22); assert.equal(track.points[1].gap, true);
 assert.equal(requests.at(-1).headers['X-Branch-Id'], 'branch');
+await manager.getTripTrack('trip', 'branch', { scope: 'JOURNEY' });
+assert.equal(requests.at(-1).url, '/auto-trips/trip/track');
+assert.equal(requests.at(-1).params.scope, 'JOURNEY');
+assert.equal((await manager.getTripTolls('trip', 'branch')).passes[0].name, 'Toll plaza');
+assert.equal((await manager.getTripSap('trip', 'branch')).sap.sapKm, 135);
+await manager.getTripDeviations('trip', 'branch', { from: '2026-11-01T00:00:00Z', to: '2026-11-03T00:00:00Z' });
+assert.equal(requests.at(-1).params.autoTripId, 'trip');
+assert.equal(requests.at(-1).params.to, '2026-11-03T00:00:00Z');
 assert.equal((await manager.defLedger()).totals.telemetryDefL, 12);
 assert.equal(requests.at(-1).url, '/def-ledger');
 await manager.teamWrite('assignments', 'post', { userId: 'employee', roleId: 'role', scope: 'BRANCH', branchId: 'branch' });
@@ -108,7 +133,8 @@ assert.equal(requests.at(-1).url, '/employees/employee');
 assert.equal(requests.at(-1).method, 'patch');
 assert.equal(JSON.parse(requests.at(-1).data).status, 'ACTIVE');
 await manager.ownerCaptures(2, 'branch');
-assert.equal(requests.at(-1).url, '/app/v2/captures');
+// Audit I02: the owner queue is the review endpoint; /captures is the driver's own list.
+assert.equal(requests.at(-1).url, '/app/v2/captures/review');
 assert.equal(requests.at(-1).params.page, 2);
 assert.equal(requests.at(-1).headers['X-Branch-Id'], 'branch');
 console.log('Passed: multi-page completeness, org membership selection, truck-bound agent scope, Google place mapping, historical tracks, DEF source, stop reasons, ERP ownership path/uploads and access-control contracts.');

@@ -3,22 +3,32 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { AppText, Card, Button, colors, radius } from '../../components/ui';
+import { AppText, Card, Button, Badge, colors, radius } from '../../components/ui';
 import { useManagerData } from '../context/ManagerDataContext';
 import { summarizeOwner } from '../services/ownerSummary';
-import { ManagerPage, RecentTrips } from './ManagerScreens';
+import { ManagerPage, More as UnifiedMore, RecentTrips } from './ManagerScreens';
 import { OwnerReport } from './OwnerReportScreens';
 import { ManagerHome } from './ManagerScreens';
+import FleetHomeSummaryScreen from './FleetHomeSummaryScreen';
+import DailyBusinessReportScreen from './DailyBusinessReportScreen';
 import { MenuRow } from './DriverScreens';
 import { KpiCard, SectionHeading, DataState } from '../components';
 import { formatLitres } from '../../utils/format';
+import { useLanguage } from '../../context/LanguageContext';
+import { CardListSkeleton } from '../components/SkeletonLoader';
+import { OnboardingEmptyCard } from '../components/OnboardingEmptyCard';
 const money = (value) => typeof value === 'number' ? `₹${value.toLocaleString('en-IN')}` : '—';
 
 export function Today({ navigation }) {
-  const { data, branchId, branches } = useManagerData(); const summary = summarizeOwner(data);
+  const { data, loading, branchId, branches } = useManagerData(); const summary = summarizeOwner(data);
   return <ManagerPage navigation={navigation} title="The bigger picture." subtitle="Your fleet. Your priorities. One clear view.">
     <LinearGradient colors={colors.heroGradient} style={s.hero}><View style={s.heroTop}><AppText variant="caption" color={colors.onPrimaryMuted}>{branchId === 'all' ? 'ORGANIZATION OVERVIEW' : `${branchId.toUpperCase()} OVERVIEW`}</AppText><Ionicons name="pulse-outline" size={23} color={colors.white} /></View><AppText variant="display" color={colors.white}>{summary.trucks} trucks.</AppText><AppText color={colors.onPrimaryMuted}>{summary.moving} moving · {summary.drivers} drivers · {summary.unknown} telemetry unavailable</AppText><Button label="Explore your fleet" variant="secondary" onPress={() => navigation.navigate('Fleet')} style={{ marginTop: 10 }} /></LinearGradient>
     <View style={s.metrics}><KpiCard label="Open alerts" value={summary.alerts} icon="notifications-outline" caption={`${summary.critical} critical on loaded page`} /><KpiCard label="Pending reviews" value={summary.pendingReviews} icon="receipt-outline" caption="Fuel and workshop bills" /></View>
+    {loading && !data ? (
+      <CardListSkeleton count={2} />
+    ) : !loading && data && (summary.trucks === 0 || summary.drivers === 0) ? (
+      <OnboardingEmptyCard navigation={navigation} missingTrucks={summary.trucks === 0} missingDrivers={summary.drivers === 0} showQuickFuel />
+    ) : null}
     <MenuRow title="Your fleet digest" detail="Exceptions, activity and next steps" icon="sparkles-outline" onPress={() => navigation.navigate('Digest')} />
     <RecentTrips navigation={navigation} data={data} />
     <SectionHeading title="Operational overview" />
@@ -45,24 +55,71 @@ export function Digest({ navigation }) {
   return <ManagerPage navigation={navigation} title="Your fleet digest" subtitle="Complete branch totals and the last 30 days of activity."><Card style={s.digest}><View style={s.digestIcon}><Ionicons name="sparkles-outline" size={28} color={colors.primary} /></View><AppText variant="h2">Here’s what stands out.</AppText><AppText muted>{summary.moving} of {summary.trucks} trucks are moving. {summary.offline} have stale/offline telemetry, and {summary.unlinked} have no driver link.</AppText><AppText variant="caption" muted>Complete fleet counts. Fuel and trip aggregates cover the last 30 days.</AppText></Card><MenuRow title={`${summary.alerts} alerts to review`} detail={`${summary.critical} marked critical in this view`} icon="notifications-outline" onPress={() => navigation.navigate('Owner tabs', { screen: 'Alerts' })} /><MenuRow title={`${summary.pendingReviews} pending reviews`} detail="Fuel slips and workshop bills" icon="receipt-outline" onPress={() => navigation.navigate('Fuel review')} /><MenuRow title={`${summary.issues} open issues`} detail="Resolve vehicle maintenance needs" icon="construct-outline" onPress={() => navigation.navigate('Maintenance')} /><MenuRow title={`${summary.distanceKm} km in trips`} detail="GPS-detected journey records" icon="navigate-outline" onPress={() => navigation.navigate('Fleet trips')} /><MenuRow title="View the duty board" detail={`${summary.drivers} drivers in this view`} icon="people-outline" onPress={() => navigation.navigate('Duty board')} /></ManagerPage>;
 }
 export function BranchOverview({ navigation, route }) {
-  const { data, selectBranch, branchId, branches } = useManagerData(); const branch = branches.find((b) => b.id === route.params?.id);
+  const { data, loading, selectBranch, branchId, branches } = useManagerData();
+  const targetId = route.params?.id || (branchId !== 'all' ? branchId : null);
+  const branch = targetId ? branches.find((b) => b.id === targetId) : null;
   const visible = branch && (branchId === 'all' || branch.id === branchId);
   const vehicles = visible ? data?.vehicles.filter((v) => v.branchId === branch.id) || [] : [];
-  return <ManagerPage navigation={navigation} title={branch?.name || 'Branch overview'} subtitle="Loaded branch records.">{visible ? <><View style={s.metrics}><KpiCard label="Trucks" value={vehicles.length} icon="bus-outline" /><KpiCard label="Drivers" value={data?.drivers.filter((d) => d.branchId === branch.id).length || 0} icon="people-outline" /></View>{vehicles.map((v) => <MenuRow key={v.id} title={v.plate} detail={`${v.model} · ${v.status}`} icon="bus-outline" onPress={() => navigation.navigate('Vehicle detail', { id: v.id })} />)}{!vehicles.length && <DataState state="empty" />}<Button label={`Filter to ${branch.name}`} variant="secondary" onPress={() => selectBranch(branch.id)} /></> : <Card><AppText muted>This branch is outside the selected view. Choose All branches above to see its records.</AppText></Card>}</ManagerPage>;
+
+  if (!branch) {
+    return (
+      <ManagerPage navigation={navigation} title="Branch overview" subtitle="Loaded branch records.">
+        <SectionHeading title="Across your branches" caption="Choose a branch to view its trucks and drivers." />
+        {branches.filter((b) => b.id !== 'all').map((b) => {
+          const bVehicles = data?.vehicles.filter((v) => v.branchId === b.id) || [];
+          return (
+            <MenuRow
+              key={b.id}
+              title={b.name}
+              detail={`${bVehicles.length} trucks · ${bVehicles.filter((v) => v.status === 'moving').length} moving`}
+              icon="business-outline"
+              onPress={() => navigation.navigate('Branch overview', { id: b.id })}
+            />
+          );
+        })}
+        {!branches.filter((b) => b.id !== 'all').length && <DataState state="empty" />}
+      </ManagerPage>
+    );
+  }
+
+  return (
+    <ManagerPage navigation={navigation} title={branch.name || 'Branch overview'} subtitle="Loaded branch records.">
+      {visible ? (
+        <>
+          <View style={s.metrics}>
+            <KpiCard label="Trucks" value={vehicles.length} icon="bus-outline" />
+            <KpiCard label="Drivers" value={data?.drivers.filter((d) => d.branchId === branch.id).length || 0} icon="people-outline" />
+          </View>
+          {vehicles.map((v) => (
+            <MenuRow
+              key={v.id}
+              title={v.plate}
+              detail={`${v.model} · ${v.status}`}
+              icon="bus-outline"
+              onPress={() => navigation.navigate('Vehicle detail', { id: v.id })}
+            />
+          ))}
+          {loading && !data ? (
+            <CardListSkeleton count={3} />
+          ) : !loading && data && !vehicles.length ? (
+            <OnboardingEmptyCard navigation={navigation} missingTrucks missingDrivers={!(data?.drivers || []).length} />
+          ) : null}
+          {branchId !== branch.id && (
+            <Button label={`Filter to ${branch.name}`} variant="secondary" onPress={() => selectBranch(branch.id)} />
+          )}
+        </>
+      ) : (
+        <Card>
+          <AppText muted>This branch is outside the selected view. Choose All branches above to see its records.</AppText>
+          <Button label={`Filter to ${branch.name}`} variant="secondary" onPress={() => selectBranch(branch.id)} style={{ marginTop: 12 }} />
+        </Card>
+      )}
+    </ManagerPage>
+  );
 }
-export function More({ navigation }) {
-  const groups = [
-    ['App', [['Experience settings', 'Language & voice', 'settings-outline']]],
-    ['Fleet & people', [['Drivers', 'Driver roster', 'people-outline'], ['Crew & driving', 'Crew & driving', 'swap-horizontal-outline'], ['Fleet trips', 'Trip history', 'navigate-outline'], ['Fuel & AdBlue', 'Fuel & AdBlue', 'water-outline'], ['Maintenance', 'Maintenance', 'construct-outline']]],
-    ['Money & records', [['Capture reviews', 'Capture reviews', 'scan-outline'], ['Owner finance', 'Billing & cash flow', 'wallet-outline'], ['Fleet documents', 'Fleet documents', 'document-text-outline']]],
-    ['Conversations', [['Messages', 'Messages & broadcasts', 'chatbubbles-outline'], ['Owner calls', 'Calls & follow-ups', 'call-outline'], ['Owner escalations', 'Owner inbox', 'notifications-outline']]],
-    ['Your workspace', [['Owner home', 'Fleet home summary', 'home-outline'], ['Aaj ka hisaab', "Today's business report", 'document-text-outline'], ['Owner trends', 'Reports & trends', 'trending-up-outline'], ['Report settings', 'Morning report', 'sunny-outline'], ['Team & access', 'Team & access', 'person-add-outline'], ['Owner settings', 'Settings & support', 'settings-outline']]],
-  ];
-  return <OwnerScreen navigation={navigation} title="Your workspace" subtitle="Fleet, finances and your team.">
-    {groups.map(([label, links]) => <View key={label} style={{ gap: 10 }}><AppText variant="label" muted>{label}</AppText><Card padding={0}>{links.map(([route, title, icon], index) => <OwnerGroupRow key={route} title={title} icon={icon} last={index === links.length - 1} onPress={() => navigation.navigate(route)} />)}</Card></View>)}
-  </OwnerScreen>;
-}
-// Keep these existing entry points on the connected report/fleet surfaces.
-export function OwnerHomeSummary(props) { return <ManagerHome {...props} />; }
-export function OwnerDailyReport(props) { return <OwnerReport {...props} />; }
+export function More(props) { return <UnifiedMore {...props} />; }
+// Dedicated Fleet home summary and Today's business report screens.
+export function OwnerHomeSummary(props) { return <FleetHomeSummaryScreen {...props} />; }
+export function OwnerDailyReport(props) { return <DailyBusinessReportScreen {...props} />; }
+export { FleetHomeSummaryScreen, DailyBusinessReportScreen };
 const s = StyleSheet.create({ hero: { padding: 24, gap: 12, borderRadius: radius.xl }, heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 }, cost: { padding: 24, gap: 12, borderColor: colors.border }, digest: { padding: 24, gap: 16, borderColor: colors.border }, digestIcon: { backgroundColor: colors.blueTint, width: 56, height: 56, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' } });

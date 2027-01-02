@@ -2,18 +2,20 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { NAV_ICONS } from './NavIcons';
+import { NAV_ICONS, QuickAddIcon } from './NavIcons';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
+import { colors } from '../components/ui';
+import CurvedTabBar from './CurvedTabBar';
 import FloatingTabBar from './FloatingTabBar';
 import DriverNavigator from '../telematics/DriverNavigator';
 import ManagerNavigator from '../telematics/ManagerNavigator';
 import OwnerNavigator from '../telematics/OwnerNavigator';
 import { selectAppShell } from '../telematics/services/appShell';
 import UnsupportedRoleScreen from '../telematics/screens/UnsupportedRoleScreen';
-import GetStartedScreen from '../screens/onboarding/GetStartedScreen';
-import OnboardingLanguageScreen from '../screens/onboarding/OnboardingLanguageScreen';
 import LoginScreen from '../screens/onboarding/LoginScreen';
+import ForgotPasswordScreen from '../screens/onboarding/ForgotPasswordScreen';
+import { IntroScreen, LanguageScreen, MobileLoginScreen, OtpScreen } from '../driverUi/screens/OnboardingScreens';
 import SOSOptionsScreen from '../screens/driver/sos/SOSOptionsScreen';
 import SOSEmergencyActiveScreen from '../screens/driver/sos/SOSEmergencyActiveScreen';
 import ChooseLanguageScreen from '../screens/driver/account/ChooseLanguageScreen';
@@ -30,26 +32,46 @@ import SplashScreen from '../components/ui/SplashScreen';
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 const tabIcon = (routeName) => ({ color, size }) => { const Icon = NAV_ICONS[routeName] || NAV_ICONS.Home; return <Icon size={size} color={color} />; };
+// Design screens 01–04: splash → language → password login (with Login with OTP option).
 function AuthStack({ initialRoute }) {
   return (
-    <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ headerShown: false, animation: 'fade' }}>
-      <Stack.Screen name="GetStarted" component={GetStartedScreen} />
-      <Stack.Screen name="OnboardingLanguage" component={OnboardingLanguageScreen} />
+    <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+      <Stack.Screen name="Intro" component={IntroScreen} options={{ animation: 'fade' }} />
+      <Stack.Screen name="Choose language" component={LanguageScreen} options={{ animation: 'fade' }} />
+      <Stack.Screen name="Mobile login" component={MobileLoginScreen} />
+      <Stack.Screen name="Otp" component={OtpScreen} />
+      <Stack.Screen name="Password login" component={LoginScreen} />
       <Stack.Screen name="Login" component={LoginScreen} />
+      <Stack.Screen name="Forgot password" component={ForgotPasswordScreen} />
     </Stack.Navigator>
   );
 }
 
+function FieldAgentTabBar(props) {
+  const { t } = useLanguage();
+  return (
+    <CurvedTabBar
+      {...props}
+      centerAction={{
+        label: t('fieldAgent', 'capture') || 'Refuel',
+        onPress: () => props.navigation.navigate('VehiclePicker'),
+        icon: <QuickAddIcon size={26} color={colors.white} />,
+      }}
+    />
+  );
+}
+
 function FieldAgentTabs() {
+  const { t } = useLanguage();
   return (
     <Tab.Navigator
-      tabBar={(props) => <FloatingTabBar {...props} />}
+      tabBar={(props) => <FieldAgentTabBar {...props} />}
       screenOptions={({ route }) => ({ headerShown: false, tabBarIcon: tabIcon(route.name) })}
     >
-      <Tab.Screen name="Home" component={FieldAgentHomeScreen} options={{ tabBarLabel: 'Home' }} />
-      <Tab.Screen name="Fuel" component={FuelLogScreen} options={{ tabBarLabel: 'Fuel' }} />
-      <Tab.Screen name="Orgs" component={FieldAgentOrgsScreen} options={{ tabBarLabel: 'Orgs' }} />
-      <Tab.Screen name="Profile" component={FieldAgentProfileScreen} options={{ tabBarLabel: 'Profile' }} />
+      <Tab.Screen name="Home" component={FieldAgentHomeScreen} options={{ tabBarLabel: t('fieldAgent', 'home') || 'Home' }} />
+      <Tab.Screen name="Fuel" component={FuelLogScreen} options={{ tabBarLabel: t('fieldAgent', 'fuelLogs') || 'Fuel Logs' }} />
+      <Tab.Screen name="Orgs" component={FieldAgentOrgsScreen} options={{ tabBarLabel: t('fieldAgent', 'orgs') || 'Orgs' }} />
+      <Tab.Screen name="Profile" component={FieldAgentProfileScreen} options={{ tabBarLabel: t('fieldAgent', 'profile') || 'Profile' }} />
     </Tab.Navigator>
   );
 }
@@ -84,7 +106,7 @@ export default function AppNavigator() {
   const { user, loading, activeOrgId } = useAuth();
   if (!isLoaded || loading) return <SplashScreen />;
   const shell = selectAppShell(user);
-  if (shell === 'login') return <AuthStack initialRoute={onboarded ? 'Login' : 'GetStarted'} />;
+  if (shell === 'login') return <AuthStack initialRoute={onboarded ? 'Password login' : 'Intro'} />;
   if (shell === 'driver') return <DriverNavigator />;
   if (shell === 'manager') return <ManagerNavigator />;
   if (shell === 'owner') return <OwnerNavigator />;

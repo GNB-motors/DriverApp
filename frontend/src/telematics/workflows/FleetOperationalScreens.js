@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import Picker from "../../components/ui/SelectField";
 import { useFocusEffect } from "@react-navigation/native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -12,311 +12,15 @@ import { MenuRow } from "../screens/DriverScreens";
 import DateField from "./DateField";
 import { FileLink } from "./OperationalScreens";
 import { formatLitres } from "../../utils/format";
+import { CardListSkeleton } from "../components/SkeletonLoader";
+import { DriverRosterScreen, TruckHandoverScreen } from "../components/DriverAssignHub";
 const permittedBranch = (branchId) =>
   branchId === "all" ? undefined : branchId;
-export function DriverRoster({ navigation }) {
-  const { service, branchId } = useManagerData();
-  const [page, setPage] = useState(1);
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      setResult(null);
-      setError("");
-      service
-        .fleetWorkflow("drivers", page, permittedBranch(branchId))
-        .then((value) => {
-          if (active) setResult(value);
-        })
-        .catch((failure) => {
-          if (active) setError(failure.message);
-        });
-      return () => {
-        active = false;
-      };
-    }, [service, branchId, page, revision]),
-  );
-  return (
-    <ManagerPage
-      allowEmpty
-      navigation={navigation}
-      title="Drivers and assignments"
-    >
-      {error && (
-        <>
-          <AppText color={colors.error}>{error}</AppText>
-          <Button
-            label="Retry"
-            onPress={() => setRevision((value) => value + 1)}
-          />
-        </>
-      )}
-      {!result && !error && <AppText muted>Loading drivers…</AppText>}
-      {result && (
-        <>
-          <AppText muted>{result.total} drivers · Current assignments</AppText>
-          {result.items.map((driver) => (
-            <MenuRow
-              key={driver._id}
-              title={
-                [driver.firstName, driver.lastName].filter(Boolean).join(" ") ||
-                driver.mobileNumber ||
-                "Driver"
-              }
-              detail={
-                driver.assignment
-                  ? `Truck linked · ${driver.assignment.source}`
-                  : "No active assignment"
-              }
-              onPress={() =>
-                navigation.navigate("Truck handover", { driverId: driver._id })
-              }
-            />
-          ))}
-          <Button
-            label="Previous"
-            disabled={page === 1}
-            onPress={() => setPage((value) => value - 1)}
-          />
-          <Button
-            label="Next"
-            disabled={page * 30 >= result.total}
-            onPress={() => setPage((value) => value + 1)}
-          />
-        </>
-      )}
-      <Button
-        label="Assign / hand over truck"
-        onPress={() => navigation.navigate("Truck handover")}
-      />
-    </ManagerPage>
-  );
+export function DriverRoster(props) {
+  return <DriverRosterScreen {...props} />;
 }
-export function Handover({ navigation, route }) {
-  const { service, branchId, refresh } = useManagerData();
-  const { user } = useAuth();
-  const scope = permittedBranch(branchId);
-  const [drivers, setDrivers] = useState([]);
-  const [trucks, setTrucks] = useState([]);
-  const [driverPage, setDriverPage] = useState(1);
-  const [truckPage, setTruckPage] = useState(1);
-  const [driverTotal, setDriverTotal] = useState(null);
-  const [truckTotal, setTruckTotal] = useState(null);
-  const [driverId, setDriverId] = useState(route.params?.driverId || "");
-  const [vehicleId, setVehicleId] = useState(route.params?.vehicleId || "");
-  const [confirmTakeover, setConfirm] = useState(false);
-  const [notes, setNotes] = useState("");
-  const [error, setError] = useState("");
-  const [done, setDone] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [frozen, setFrozen] = useState(null);
-  const sending = useRef(false);
-  const currentBranch = useRef(branchId);
-  currentBranch.current = branchId;
-  const [draftReady, setDraftReady] = useState(false);
-  const key = `handover:${user._id}:${typeof user.orgId === "object" ? user.orgId?._id : user.orgId}:${branchId}`;
-  useEffect(() => {
-    let active = true;
-    setFrozen(null);
-    setDraftReady(false);
-    setDone(false);
-    AsyncStorage.getItem(key)
-      .then((value) => {
-        if (active && value) {
-          const old = JSON.parse(value);
-          setFrozen(old);
-          setDriverId(old.driverId);
-          setVehicleId(old.vehicleId);
-          setConfirm(old.confirmTakeover);
-          setNotes(old.notes || "");
-        }
-        if (active) setDraftReady(true);
-      })
-      .catch((failure) => setError(failure.message));
-    return () => {
-      active = false;
-    };
-  }, [key]);
-  useEffect(() => {
-    setDriverPage(1);
-    setTruckPage(1);
-    setDrivers([]);
-    setTrucks([]);
-    setDriverTotal(null);
-    setTruckTotal(null);
-  }, [branchId]);
-  useEffect(() => {
-    let active = true;
-    service
-      .fleetWorkflow("drivers", driverPage, scope)
-      .then((result) => {
-        if (active) {
-          setDrivers((old) =>
-            driverPage === 1
-              ? result.items
-              : [
-                  ...new Map(
-                    [...old, ...result.items].map((item) => [item._id, item]),
-                  ).values(),
-                ],
-          );
-          setDriverTotal(result.total);
-        }
-      })
-      .catch((failure) => {
-        if (active) setError(failure.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, [service, scope, driverPage]);
-  useEffect(() => {
-    let active = true;
-    service
-      .vehicleOptions(truckPage, scope)
-      .then((result) => {
-        if (active) {
-          setTrucks((old) =>
-            truckPage === 1
-              ? result.items
-              : [
-                  ...new Map(
-                    [...old, ...result.items].map((item) => [item.id, item]),
-                  ).values(),
-                ],
-          );
-          setTruckTotal(result.total);
-        }
-      })
-      .catch((failure) => {
-        if (active) setError(failure.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, [service, scope, truckPage]);
-  async function submit() {
-    if (sending.current || !draftReady) return;
-    sending.current = true;
-    const submittedBranch = branchId;
-    setBusy(true);
-    setError("");
-    try {
-      if (!driverId || !vehicleId || !confirmTakeover)
-        throw new Error("Choose driver and truck, then confirm this handover.");
-      const payload = frozen || {
-        clientRequestId: Crypto.randomUUID(),
-        driverId,
-        vehicleId,
-        confirmTakeover,
-        notes,
-      };
-      await AsyncStorage.setItem(key, JSON.stringify(payload));
-      setFrozen(payload);
-      await service.confirmHandover(payload, scope);
-      if (currentBranch.current !== submittedBranch) return;
-      setDone(true);
-      await AsyncStorage.removeItem(key);
-      await refresh();
-    } catch (failure) {
-      setError(failure.message);
-    } finally {
-      sending.current = false;
-      setBusy(false);
-    }
-  }
-  return (
-    <ManagerPage allowEmpty navigation={navigation} title="Truck handover">
-      {done ? (
-        <>
-          <AppText>Assignment saved on the server.</AppText>
-          <Button label="Done" onPress={() => navigation.goBack()} />
-        </>
-      ) : (
-        <>
-          <AppText muted>
-            This closes existing open assignments for the selected driver and
-            truck. Any previous driver of this truck will be unlinked.
-          </AppText>
-          <AppText variant="label">Driver</AppText>
-          <Picker
-            accessibilityLabel="Driver"
-            enabled={!frozen && !busy}
-            selectedValue={driverId}
-            onValueChange={setDriverId}
-          >
-            <Picker.Item value="" label="Choose driver" />
-            {drivers.map((driver) => (
-              <Picker.Item
-                key={driver._id}
-                value={driver._id}
-                label={
-                  [driver.firstName, driver.lastName]
-                    .filter(Boolean)
-                    .join(" ") ||
-                  driver.mobileNumber ||
-                  "Driver"
-                }
-              />
-            ))}
-          </Picker>
-          {drivers.length < driverTotal && (
-            <Button
-              label="Load more drivers"
-              onPress={() => setDriverPage((value) => value + 1)}
-            />
-          )}
-          <AppText variant="label">Truck</AppText>
-          <Picker
-            accessibilityLabel="Truck"
-            enabled={!frozen && !busy}
-            selectedValue={vehicleId}
-            onValueChange={setVehicleId}
-          >
-            <Picker.Item value="" label="Choose truck" />
-            {trucks.map((truck) => (
-              <Picker.Item
-                key={truck.id}
-                value={truck.id}
-                label={truck.registrationNumber}
-              />
-            ))}
-          </Picker>
-          {trucks.length < truckTotal && (
-            <Button
-              label="Load more trucks"
-              onPress={() => setTruckPage((value) => value + 1)}
-            />
-          )}
-          <TextField
-            label="Handover notes"
-            editable={!frozen && !busy}
-            value={notes}
-            onChangeText={setNotes}
-          />
-          <Button
-            label={
-              confirmTakeover
-                ? "Handover confirmed"
-                : "Confirm ending previous assignments"
-            }
-            variant="secondary"
-            disabled={!!frozen || busy}
-            onPress={() => setConfirm((old) => !old)}
-          />
-          <Button
-            label={frozen ? "Retry same handover" : "Save handover"}
-            disabled={!draftReady}
-            loading={busy}
-            onPress={submit}
-          />
-        </>
-      )}
-      {error && <AppText color={colors.error}>{error}</AppText>}
-    </ManagerPage>
-  );
+export function Handover(props) {
+  return <TruckHandoverScreen {...props} />;
 }
 export function FleetRecords({ navigation, route }) {
   const { service, branchId } = useManagerData();
@@ -327,6 +31,9 @@ export function FleetRecords({ navigation, route }) {
         ? "fuel"
         : "bills";
   const [kind, setKind] = useState(defaultKind);
+  // Opened from a truck (Vehicle detail) the list starts filtered to it; "Clear" shows all.
+  const [activeFilterPlate, setActiveFilterPlate] = useState(route.params?.plate || null);
+  const vehicleId = activeFilterPlate ? route.params?.vehicleId : null;
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
@@ -389,13 +96,24 @@ export function FleetRecords({ navigation, route }) {
           />
         </>
       )}
-      {!result && !error && <AppText muted>Loading records…</AppText>}
+      {!result && !error && <CardListSkeleton count={3} />}
       {result && (
         <>
           <AppText muted>
             {result.total} records · Page {page}
           </AppText>
-          {result.items.map((row) => (
+          {activeFilterPlate && (
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: "#EFF6FF", padding: 10, borderRadius: 8, marginBottom: 10 }}>
+              <AppText variant="caption" weight="bold" color={colors.primary}>Showing records for {activeFilterPlate}</AppText>
+              <Pressable onPress={() => setActiveFilterPlate(null)}><AppText variant="caption" color={colors.textMuted}>Clear</AppText></Pressable>
+            </View>
+          )}
+          {result.items.filter((row) => {
+            if (!activeFilterPlate) return true;
+            const p = row.registrationNumber || row.vehicleNumber || row.plate;
+            const v = row.vehicleId || row.vehicle?._id || row.vehicle;
+            return (p && p.toUpperCase().replace(/\s+/g, "") === activeFilterPlate.toUpperCase().replace(/\s+/g, "")) || (vehicleId && v === vehicleId);
+          }).map((row) => (
             <MenuRow
               key={row._id}
               title={

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import * as Location from 'expo-location';
 import logger from '../utils/logger';
+import { osmLocationUrl } from '../utils/osmLocation';
 
 // A cached fix older or looser than this is not shown at all: in an emergency a
 // confidently wrong place is worse than "getting your location".
@@ -61,7 +62,7 @@ export default function useSosLocation() {
     if (error) label = `${label} · ${error}`;
   }
 
-  const mapsUrl = coords ? `https://maps.google.com/?q=${coords.latitude},${coords.longitude}` : null;
+  const mapsUrl = coords ? osmLocationUrl(coords.latitude, coords.longitude) : null;
   const shareText = mapsUrl
     ? approximate
       ? `Approximate location as of ${asOf}${accuracy ? ` (${accuracy})` : ''}: ${mapsUrl}`
