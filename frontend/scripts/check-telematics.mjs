@@ -73,11 +73,15 @@ const { createTelematicsApi, describeApiError } = await import(toModule(source))
 assert.equal(describeApiError({ response: { status: 400, data: { message: 'Select a document file.' } } }), 'Select a document file.');
 assert.equal(describeApiError({ response: { status: 400, data: {} } }), 'The request could not be processed. Refresh and try again.');
 const requests = [];
-let legacyAlertServer = false;
-const legacyFuel = Array.from({ length: 48 }, (_, index) => ({
+let categoryInbox = null;
+const fuelInbox = Array.from({ length: 48 }, (_, index) => ({
   id: `fuel-${index}`,
-  type: index % 2 ? "FUEL_SIPHON_SUSPECTED" : "FLEETEDGE_ALERT_FUEL_DRAIN",
-  at: new Date(Date.UTC(2026, 11, 3, 12, 0, -index)).toISOString(),
+  condition: "FUEL_RISK",
+  sources: [{ code: index % 2 ? "FUEL_SIPHON_SUSPECTED" : "FLEETEDGE_ALERT_FUEL_DRAIN" }],
+  status: "OPEN",
+  severity: "critical",
+  subjectKey: "REG",
+  lastSeenAt: new Date(Date.UTC(2026, 11, 3, 12, 0, -index)).toISOString(),
 }));
 axios.defaults.adapter = async (config) => {
   requests.push(config);
@@ -99,43 +103,23 @@ axios.defaults.adapter = async (config) => {
       status: 200,
       config,
     };
-  if (config.url === "/owner-alerts" && legacyAlertServer) {
-    const { category, severity, type, page, limit } = config.params;
-    const invalidKey = category ? "category" : severity ? "severity" : type === "FUEL_GAUGE_FAULT" ? "type" : null;
-    if (invalidKey) {
-      throw Object.assign(new Error("Validation failed"), {
-        config, response: { status: 400, data: { message: `"${invalidKey}" is not allowed` } },
-      });
-    }
-    const rows = [
-      ...legacyFuel,
-      { id: "speed", type: "FLEETEDGE_ALERT_OVERSPEED" },
-      { id: "idle", type: "IDLING_BURN_HIGH" },
-    ].filter((row) => !type || row.type === type);
-    return {
-      data: { data: { records: rows.slice((page - 1) * limit, page * limit), total: rows.length, limit,
-        unacknowledgedCount: rows.length } },
-      status: 200, config,
-    };
-  }
-  if (config.url === "/owner-alerts")
+  if (config.url === "/alert-inbox")
     return {
       data: {
         data: {
-          records: [
-            {
-              id: "owner-alert",
-              type: "FUEL_SIPHON_SUSPECTED",
-              severity: config.params.severity ? "WARNING" : undefined,
-              message: "Review fuel",
-              acknowledged: false,
-              vehicleNumber: "REG",
-            },
-          ],
-          total: 71,
-          unacknowledgedCount: 51,
-          page: config.params.page,
-          totalPages: 3,
+          items: categoryInbox || Array.from({ length: 71 }, (_, i) => ({
+            id: i === 0 ? "owner-alert" : `alert-${i}`,
+            label: "Review fuel",
+            condition: "FUEL_RISK",
+            wants: "Review fuel",
+            status: i < 51 ? "OPEN" : "ACKNOWLEDGED",
+            severity: "critical",
+            subjectKey: "REG",
+            lastSeenAt: "2026-12-03T12:00:00.000Z",
+            sources: [{ code: "FUEL_SIPHON_SUSPECTED", detail: "Review fuel" }],
+          })),
+          openCount: 51,
+          criticalCount: 51,
         },
       },
       status: 200,
@@ -243,35 +227,35 @@ assert.equal(fleet.alerts[0].severity, "critical");
 assert.equal(fleet.alertFeed.unacknowledgedCount, 51);
 assert.equal(fleet.alertFeed.totalPages, 3);
 const alertRequest = requests.find(
-  (request) => request.url === "/owner-alerts",
+  (request) => request.url === "/alert-inbox",
 );
-assert.equal(alertRequest.params.page, 1);
-assert.equal(alertRequest.params.limit, 30);
+assert.deepEqual(alertRequest.params, { status: "ALL" });
 assert.equal(alertRequest.headers["X-Branch-Id"], "branch-1");
 const positionRequest = requests.find(
   (request) => request.url === "/livetracking/positions",
 );
 assert.equal(positionRequest.params, undefined);
 assert.equal(positionRequest.headers["X-Branch-Id"], "branch-1");
-assert.ok(!requests.some((request) => request.url === "/alert-inbox"));
-await fleetService.listOwnerAlerts({
+assert.ok(!requests.some((request) => request.url === "/owner-alerts"));
+const secondOpenPage = await fleetService.listOwnerAlerts({
   branchId: "branch-1",
   page: 2,
   acknowledged: false,
   type: "FUEL_SIPHON_SUSPECTED",
 });
-assert.equal(requests.at(-1).params.page, 2);
-assert.equal(requests.at(-1).params.acknowledged, false);
+assert.deepEqual(requests.at(-1).params, { status: "ALL" });
+assert.equal(secondOpenPage.records.length, 21);
+assert.equal(secondOpenPage.records[0].id, "alert-30");
+assert.equal(secondOpenPage.total, 51);
 const windowEnd = "2026-12-04T09:00:00.000Z";
 const byFuel = await fleetService.listOwnerAlerts({
   branchId: "branch-1", page: 2, category: "fuel", severity: "all", to: windowEnd,
 });
-assert.equal(requests.at(-1).params.category, "fuel");
-assert.equal(requests.at(-1).params.severity, "all");
-assert.equal(requests.at(-1).params.to, windowEnd);
-assert.equal(byFuel.records[0].severity, "caution");
+assert.deepEqual(requests.at(-1).params, { status: "ALL" });
+assert.equal(byFuel.records.length, 30);
+assert.equal(byFuel.records[0].severity, "critical");
 await fleetService.acknowledgeAlert("owner-alert", { branchId: "branch-1" });
-assert.equal(requests.at(-1).url, "/owner-alerts/owner-alert/ack");
+assert.equal(requests.at(-1).url, "/alert-inbox/owner-alert/ack");
 assert.equal(requests.at(-1).headers["X-Branch-Id"], "branch-1");
 const paperAlerts = await fleetService.listPaperAlerts("branch-1", windowEnd);
 assert.deepEqual(paperAlerts.map((alert) => [alert.docType, alert.daysRemaining, alert.documentId]), [
@@ -283,20 +267,34 @@ assert.equal(requests.at(-1).headers["X-Branch-Id"], "branch-1");
 await fleetService.acknowledgePaperAlert(paperAlerts[0].vehicleId, paperAlerts[0].documentId, "branch-1");
 assert.equal(requests.at(-1).method, "patch");
 assert.equal(requests.at(-1).url, "/vehicles/truck/documents/insurance/ack");
-legacyAlertServer = true;
-const legacyView = { branchId: "branch-1", severity: "all", to: windowEnd };
-const speedAlerts = await fleetService.listOwnerAlerts({ ...legacyView, category: "speed" });
+categoryInbox = [
+  ...fuelInbox,
+  { id: "speed", condition: "DRIVING_RISK", sources: [{ code: "FLEETEDGE_ALERT_OVERSPEED" }],
+    status: "OPEN", severity: "caution", subjectKey: "REG", lastSeenAt: fuelInbox[0].lastSeenAt },
+  { id: "idle", condition: "EFFICIENCY_RISK", sources: [{ code: "IDLING_BURN_HIGH" }],
+    status: "OPEN", severity: "info", subjectKey: "OTHER", lastSeenAt: fuelInbox[0].lastSeenAt },
+];
+const categoryView = { branchId: "branch-1", severity: "all", to: windowEnd };
+const speedAlerts = await fleetService.listOwnerAlerts({ ...categoryView, category: "speed" });
 assert.deepEqual(speedAlerts.records.map((alert) => alert.id), ["speed"]);
-const idleAlerts = await fleetService.listOwnerAlerts({ ...legacyView, category: "idle" });
+const idleAlerts = await fleetService.listOwnerAlerts({ ...categoryView, category: "idle" });
 assert.deepEqual(idleAlerts.records.map((alert) => alert.id), ["idle"]);
-const firstFuelPage = await fleetService.listOwnerAlerts({ ...legacyView, category: "fuel" });
-const secondFuelPage = await fleetService.listOwnerAlerts({ ...legacyView, category: "fuel", page: 2 });
-assert.deepEqual(firstFuelPage.records.map((alert) => alert.id), legacyFuel.slice(0, 30).map((alert) => alert.id));
-assert.deepEqual(secondFuelPage.records.map((alert) => alert.id), legacyFuel.slice(30).map((alert) => alert.id));
+const firstFuelPage = await fleetService.listOwnerAlerts({ ...categoryView, category: "fuel" });
+const secondFuelPage = await fleetService.listOwnerAlerts({ ...categoryView, category: "fuel", page: 2 });
+assert.deepEqual(firstFuelPage.records.map((alert) => alert.id), fuelInbox.slice(0, 30).map((alert) => alert.id));
+assert.deepEqual(secondFuelPage.records.map((alert) => alert.id), fuelInbox.slice(30).map((alert) => alert.id));
 assert.equal(secondFuelPage.total, 48);
 assert.equal(secondFuelPage.totalPages, 2);
 assert.equal(secondFuelPage.unacknowledgedCount, 48);
-legacyAlertServer = false;
+const reviewed = await fleetService.listOwnerAlerts({ acknowledged: true });
+assert.equal(reviewed.total, 0);
+assert.equal((await fleetService.listOwnerAlerts({ vehicle: "OTHER" })).records[0].id, "idle");
+assert.equal((await fleetService.listOwnerAlerts({ severity: "info" })).records[0].id, "idle");
+assert.equal((await fleetService.listOwnerAlerts({ from: windowEnd })).total, 0);
+assert.equal((await fleetService.listOwnerAlerts({ to: "2026-12-01T00:00:00Z" })).total, 0);
+assert.equal((await fleetService.listOwnerAlerts({ category: "fuel", type: "IDLING_BURN_HIGH" })).total, 0);
+assert.ok(!requests.some((request) => request.url === "/owner-alerts"));
+categoryInbox = null;
 axios.defaults.adapter = async (config) => {
   const payload =
     config.url === "/driver/me/vehicle"

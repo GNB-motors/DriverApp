@@ -1,4 +1,4 @@
-import { ALERT_CATEGORY_TYPES, ALERT_TITLES, alertSeverity } from "./alertMetadata";
+import { ALERT_CATEGORY_TYPES } from "./alertMetadata";
 import axios from "axios";
 import { appLoginUrl } from "./authEndpoint";
 import { APP_VERSION, newIdempotencyKey } from "./appIdentity";
@@ -490,73 +490,6 @@ export function createTelematicsApi({
     const clean = cleanBranchId(branchId);
     return clean ? { "X-Branch-Id": clean } : {};
   };
-  let supportsAlertCategories = true;
-  let supportsAlertSeverity = true;
-  async function readOwnerAlertPage(branchId, params) {
-    const read = async (query) => {
-      const { data } = await get("/owner-alerts", { params: query, headers: headersFor(branchId) });
-      if (!Array.isArray(data?.records) || !Number.isFinite(data.total))
-        throw new Error("Invalid owner alerts response.");
-      return data;
-    };
-    if (params.severity !== "all") return read(params);
-    const withoutSeverity = { ...params, severity: undefined };
-    if (!supportsAlertSeverity) return read(withoutSeverity);
-    try {
-      return await read(params);
-    } catch (error) {
-      if (error.response?.status !== 400 || !/\bseverity\b/i.test(error.response.data?.message || ""))
-        throw error;
-      supportsAlertSeverity = false;
-      return read(withoutSeverity);
-    }
-  }
-
-  async function readLegacyAlertCategory(branchId, params, category) {
-    const types = ALERT_CATEGORY_TYPES[category].filter((code) => !params.type || code === params.type);
-    if (types.length === 1) return readOwnerAlertPage(branchId, { ...params, type: types[0] });
-    const needed = params.page * params.limit;
-    const perTypeLimit = Math.min(100, needed);
-    const batches = await Promise.all(types.map(async (type) => {
-      const query = { ...params, type, page: 1, limit: perTypeLimit };
-      let first;
-      try {
-        first = await readOwnerAlertPage(branchId, query);
-      } catch (error) {
-        // Some fuel codes were added after the legacy feed shipped.
-        if (error.response?.status === 400 && /\btype\b/i.test(error.response.data?.message || ""))
-          return { records: [], total: 0, unacknowledgedCount: 0, unsupported: true, error };
-        throw error;
-      }
-      const pageSize = first.limit || perTypeLimit;
-      const last = Math.ceil(Math.min(needed, first.total) / pageSize);
-      const records = [...first.records];
-      for (let page = 2; page <= last; page++) {
-        const next = await readOwnerAlertPage(branchId, { ...query, page });
-        records.push(...next.records);
-      }
-      return { ...first, records };
-    }));
-    if (batches.length && batches.every((batch) => batch.unsupported)) throw batches[0].error;
-    const total = batches.reduce((count, batch) => count + batch.total, 0);
-    const records = batches.flatMap((batch) => batch.records).sort((a, b) => {
-      const time = (row) => Date.parse(row.at ?? row.createdAt ?? row.timestamp) || 0;
-      return time(b) - time(a) || String(b.id).localeCompare(String(a.id));
-    });
-    const offset = (params.page - 1) * params.limit;
-    return {
-      window: batches.find((batch) => batch.window)?.window,
-      records: records.slice(offset, offset + params.limit),
-      total,
-      page: params.page,
-      limit: params.limit,
-      totalPages: Math.ceil(total / params.limit),
-      unacknowledgedCount: batches.every((batch) => Number.isFinite(batch.unacknowledgedCount))
-        ? batches.reduce((count, batch) => count + batch.unacknowledgedCount, 0)
-        : null,
-    };
-  }
-
   async function listOwnerAlerts({
     branchId,
     page = 1,
@@ -568,34 +501,61 @@ export function createTelematicsApi({
     from,
     to,
   } = {}) {
-    const params = { page, limit: 30, acknowledged, vehicle, type, severity, from, to };
-    let payload;
-    const knownCategory = Object.hasOwn(ALERT_CATEGORY_TYPES, category);
-    if (!knownCategory || supportsAlertCategories) {
-      try {
-        payload = await readOwnerAlertPage(branchId, { ...params, category });
-      } catch (error) {
-        if (!knownCategory || error.response?.status !== 400) throw error;
-        supportsAlertCategories = false;
-      }
-    }
-    if (!payload) payload = await readLegacyAlertCategory(branchId, params, category);
+    const payload = (
+      await get("/alert-inbox", {
+        params: { status: "ALL" },
+        headers: headersFor(branchId),
+      })
+    ).data;
+    if (!Array.isArray(payload?.items))
+      throw new Error("Invalid alert inbox response.");
+    const records = payload.items
+      .filter(
+        (item) =>
+          (acknowledged == null ||
+            (item.status === "ACKNOWLEDGED") === acknowledged) &&
+          (!vehicle || item.subjectKey === vehicle) &&
+          (!type ||
+            item.condition === type ||
+            item.sources?.some((source) => source.code === type)) &&
+          (!Object.hasOwn(ALERT_CATEGORY_TYPES, category) ||
+            ALERT_CATEGORY_TYPES[category].includes(item.condition) ||
+            item.sources?.some((source) =>
+              ALERT_CATEGORY_TYPES[category].includes(source.code),
+            )) &&
+          (!severity || severity === "all" ||
+            item.severity?.toLowerCase() === severity.toLowerCase()) &&
+          (!from || Date.parse(item.lastSeenAt) >= Date.parse(from)) &&
+          (!to || Date.parse(item.lastSeenAt) <= Date.parse(to)),
+      )
+      .map((item) => ({
+        ...normalize(item),
+        type: item.sources?.[0]?.code || item.condition,
+        title: item.label || "Alert",
+        description:
+          item.sources
+            ?.map((source) => source.detail)
+            .filter(Boolean)
+            .join("\n") || item.wants,
+        vehicleNumber:
+          item.subjectKey &&
+          item.subjectKey !== "ORG" &&
+          !item.subjectKey.includes(":")
+            ? item.subjectKey
+            : null,
+        acknowledged: item.status === "ACKNOWLEDGED",
+        severity: item.severity,
+        createdAt: item.lastSeenAt,
+      }));
     return {
-      ...payload,
-      records: payload.records.map((row) => ({
-        ...normalize(row),
-        title:
-          ALERT_TITLES[row.type] ||
-          row.type?.replace(/_/g, " ") ||
-          "Fleet alert",
-        description: row.message,
-        vehicleNumber: row.vehicleNumber,
-        acknowledged: !!row.acknowledged,
-        severity: alertSeverity(row.type, row.severity),
-        createdAt: row.at ?? row.createdAt ?? row.timestamp,
-      })),
+      records: records.slice((page - 1) * 30, page * 30),
+      total: records.length,
+      unacknowledgedCount: records.filter((row) => !row.acknowledged).length,
+      page,
+      totalPages: Math.max(1, Math.ceil(records.length / 30)),
     };
   }
+
   async function listPositions(branchId) {
     const payload = (
       await get("/livetracking/positions", { headers: headersFor(branchId) })
@@ -1727,7 +1687,7 @@ export function createTelematicsApi({
       }
       return (
         await client.put(
-          `/owner-alerts/${encodeURIComponent(id)}/ack`,
+          `/alert-inbox/${encodeURIComponent(id)}/ack`,
           {},
           { headers: headersFor(branchId) },
         )

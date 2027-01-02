@@ -157,10 +157,7 @@ axios.defaults.adapter = async (config) => {
   }
   if (config.url === "/app/v2/crew/my-truck" || config.url === "/app/v2/crew/truck")
     return { status: 200, config, data: { success: true, data: crewDetail } };
-  if (
-    config.url === "/livetracking/positions" ||
-    config.url === "/owner-alerts"
-  )
+  if (config.url === "/livetracking/positions")
     return { status: 200, config, data: { data: { records: [], total: 0 } } };
   return { status: 200, config, data: { data: { items: [], total: 0 } } };
 };
